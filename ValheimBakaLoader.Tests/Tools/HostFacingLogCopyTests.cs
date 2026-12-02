@@ -202,10 +202,12 @@ namespace ValheimBakaLoader.Tests.Tools
             // Anything but Stopped counts, the same rule profiles.* holds.
             Assert.Contains("session.Server.Status != ServerStatus.Stopped", bridge, StringComparison.Ordinal);
 
-            // And the page: a sentence for the refusal, and a confirm whose button is off.
+            // And the page: a sentence for the refusal, and a confirm whose button is off. Since
+            // 1.3.4 (issue 36-2) the button follows the server while the confirm is open, so the
+            // hold is asked when it is read and the confirm hands over its run state hook.
             var app = AppSourceTree.Web("app.js");
             Assert.Contains("named:\"mods.remove.serverRunning\"", app, StringComparison.Ordinal);
-            Assert.Contains("{disableOk:running}", app, StringComparison.Ordinal);
+            Assert.Contains("{disableOk:running,onRunState}", app, StringComparison.Ordinal);
 
             var catalog = AppSourceTree.Web("i18n/en.json");
             Assert.Contains("\"mods.remove.reason.server_running\"", catalog, StringComparison.Ordinal);
@@ -248,7 +250,10 @@ namespace ValheimBakaLoader.Tests.Tools
             var app = AppSourceTree.Web("app.js");
             Assert.Contains("rpc(\"mods.removeGuard\"", app, StringComparison.Ordinal);
             Assert.Contains("guard.blockedBy", app, StringComparison.Ordinal);
-            Assert.Contains("const running=!!blockedBy;", app, StringComparison.Ordinal);
+            Assert.Contains("const running=()=>!!blockedBy;", app, StringComparison.Ordinal);
+            // The same question is asked again when the server starts or stops with the confirm
+            // open (1.3.4, issue 36-2), never answered from the realm on screen alone.
+            Assert.Contains("Native.call(\"mods.removeGuard\",{fullName:mod.FullName})", app, StringComparison.Ordinal);
 
             // And the note names the realm to stop instead of leaving the host to guess.
             Assert.Contains("mods.remove.running.warn.named", app, StringComparison.Ordinal);
