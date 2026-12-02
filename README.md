@@ -81,7 +81,17 @@ Nine screens, most with a Norse name as a caption you can switch off. A header o
 
 ---
 
-## What is new in 1.3.3
+## What is new in 1.3.4
+
+- **Reduce motion.** A switch in Settings, App tab holds the Dashboard fire still and stops every endless glow, the blinking cursor and the log line slide, for running BakaLoader over a remote desktop connection. The Windows animation setting now does the same while the app is open. [Settings reference](https://github.com/RyanDMcAfee/ValheimBakaLoader/wiki/Settings-reference)
+- **Toasts keep their place.** A toast on screen no longer rides up and down when a second dialog opens during an install from the Gale review or Add from link.
+- **Menus and dialogs follow the server.** An open menu, the tick bar and the install and remove dialogs enable the moment the server has stopped, with no closing and reopening. [Mods](https://github.com/RyanDMcAfee/ValheimBakaLoader/wiki/Mods)
+- **Mods page.** The Following a Gale profile line is part of the head that stays at the top, Review in Mods closes the mod updates bar, and a test build newer than the profile's pin is shown as Kept, never rolled back. [Gale profiles](https://github.com/RyanDMcAfee/ValheimBakaLoader/wiki/Gale-profiles)
+- **A test copy can replace its earlier test character**, after backing the old one up first. If the backup fails, nothing is replaced. [Multiple servers](https://github.com/RyanDMcAfee/ValheimBakaLoader/wiki/Multiple-servers)
+
+This release carries language packs for Japanese, Russian, Simplified Chinese and Traditional Chinese, and the client companion zip as a second asset. Update from inside the app, or download the latest zip from the [GitHub release page](https://github.com/RyanDMcAfee/ValheimBakaLoader/releases/latest). Every release is in the [Release notes](https://github.com/RyanDMcAfee/ValheimBakaLoader/wiki/Release-notes).
+
+## What was new in 1.3.3
 
 - **Install now for BepInEx.** Once a newer BepInEx is known, the BepInEx row offers Install now beside Check BepInEx now, and the waiting bar offers Stop, install and start again. With a server up it asks first; then players on each server get the one-minute warning, the servers stop and save, BepInEx goes in, and the same servers start again. [Install now](https://github.com/RyanDMcAfee/ValheimBakaLoader/wiki/BepInEx#install-now)
 - **A found BepInEx update goes in at the last stop or the next start**, not only at a scheduled restart, once every server on that BepInEx is down and BakaLoader is keeping it up to date. [When a known update goes in on its own](https://github.com/RyanDMcAfee/ValheimBakaLoader/wiki/BepInEx#when-a-known-update-goes-in-on-its-own)

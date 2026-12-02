@@ -127,6 +127,11 @@
       "version": "1.3.2",
       "catalog": 20,
       "fingerprint": "2805a1c155a38c3b0536aebea08268fea80036aa99d1e97475aa0aad83bcbd79"
+    },
+    {
+      "version": "1.3.3",
+      "catalog": 21,
+      "fingerprint": "d91048e93b531ecc3c713c7bdddfc0b850820bc9796a5b84e7133487f970ed6a"
     }
   ]
 }
