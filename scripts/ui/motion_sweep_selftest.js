@@ -37,6 +37,10 @@
  *   9. A Mods row's status pill (1.3.1, issue 30): the table is drawn whole on every redraw, so
  *      renderMods reads each row's status words first and a pill whose words changed fades them
  *      in through revealText; the record names it and the Gale review's Install from Hexium.
+ *  10. The Mods hall's tick bar (1.3.2) rolls in and out, and its counts fade their new words in.
+ *  11. 1.3.4 (issues 35 and 36): a toast leaves early only through its own fade, held still a
+ *      toast is a plain fade and the stack does not slide, the Gale line rolls inside the Mods
+ *      head, the mod updates countdown's seconds are plain text, and the record names all three.
  *
  * Prints one line per rule and exits non zero on any failure.
  *
@@ -298,6 +302,23 @@ test("10. the Mods hall's tick bar rolls in and out, and its count fades its new
   assert.ok(!/style\.display/.test(bar), "the tick bar writes style.display by hand");
   assert.ok(!/\.modtickbar\{[^}]*display:none/.test(CSS), "a class rule hides the tick bar");
   assert.ok(RECORD.includes("`renderModTickBar` (1.3.2)"), "docs/motion-sweep.md does not record the 1.3.2 tick bar");
+});
+
+test("11. the toasts keep their place, the Gale line rolls in the Mods head, the countdown is plain text (1.3.4)", () => {
+  /* A toast taken off early (it would cover a dialog's buttons) leaves the way every toast
+     leaves, by its out class and the stylesheet's fade, and is removed only after it. */
+  const leave = body("function toastStackLeave(box){");
+  assert.ok(leave.includes('t.classList.add("out");') && leave.includes("setTimeout(()=>toastGone(t),320)"), "a toast taken off early vanishes instead of fading");
+  assert.ok(!/\.remove\(\)/.test(leave), "a toast taken off early is removed before its fade");
+  assert.ok(CSS.includes("html.still .toasts{transition:none}") && CSS.includes("html.still .toast{animation-name:fadeIn}")
+    && CSS.includes("html.still .toast.out{animation-name:revealOut}"), "held still, a toast still rises or the stack still slides");
+  const head = HTML.slice(HTML.indexOf('id="page-mods"'), HTML.indexOf('id="sectBody-mods"'));
+  assert.ok(/<div class="galebox" id="galeBox" style="display:none">/.test(head), "the Gale line is not a hidden row of the Mods head");
+  assert.ok(body("function renderGaleBox(){").includes("reveal(box,following&&GALE_BOX_OPEN);"), "the Gale line shows or hides without reveal");
+  const tick = body("function modUpdTick(){");
+  assert.ok(!/revealText|reveal\(|\.animate\(/.test(tick), "a second of the countdown animates");
+  assert.ok(RECORD.includes("`toastBirth`, `toastStackLeave` (1.3.4, issue 35)") && RECORD.includes("`modUpdPaint` (1.3.4, issue 36)")
+    && RECORD.includes("since 1.3.4 (issue 36) the last row of the Mods head"), "docs/motion-sweep.md does not record the 1.3.4 toasts, Gale line and countdown");
 });
 
 console.log(failures.length === 0

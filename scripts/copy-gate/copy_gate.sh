@@ -1136,13 +1136,19 @@ else
   else printf '%s\n' "$out" | sed 's/^/  /'; fail=1; fi
 fi
 
-echo "== 71. the toast stack comes back down when a dialog closes =="
+echo "== 71. the toast stack comes back down when a dialog closes, and a toast on screen never travels up =="
 # Issue 29. modalClose leaves a fading copy of the dialog behind (fadeGhost) and then measures
 # the stack's lift; the copy still carried the open class, so the lift stayed at the dialog's
 # height and the next toast landed mid-screen. The selftest drives updateToastLift with a
 # stand-in document: a live dialog lifts the stack, a ghost alone does not, a ghost beside a
 # live dialog is ignored whichever comes first, a tall dialog is capped, and the CSS still
 # reads the variable the function writes.
+# Issue 35 (1.3.4). Every dialog that opened carried the toasts on screen up to its buttons,
+# and a toast fired in a dialog's OK was born at that dialog's lift and slid down. The same
+# selftest drives the real toast(), modalOpen, modalClose and confirmModal on a stand-in page
+# with no frames: no write moves the stack up while a toast stands in it, a toast fired in OK
+# is born at the foot after the dialog closed, toasts that would cover a dialog's buttons leave
+# where they stand, the dialog's own height changes are followed, and held still nothing slides.
 TOASTLIFT_SELFTEST="$UI_DIR/toast_lift_selftest.js"
 if [ -f "$TOASTLIFT_SELFTEST" ]; then
   if out=$(node "$TOASTLIFT_SELFTEST"); then printf '%s\n' "$out" | tail -1 | sed 's/^/  /'
@@ -1334,6 +1340,39 @@ elif ! ready=$(node "$SWITCH_PROBE" --check); then
   printf '%s\n' "  NOT RUN: ${ready#switch names probe: }"
 else
   if out=$(node "$MOTION_PROBE"); then printf '%s\n' "$out" | tail -1 | sed 's/^/  /'
+  else printf '%s\n' "$out" | sed 's/^/  /'; fail=1; fi
+fi
+
+echo "== 83. issue 36: Review closes the mod updates row, and Dismiss counts down in Mods =="
+# 1.3.4, owner decision D3. The quiet ways it goes wrong: a count every redraw of the hall starts
+# again (it never reaches 0), a count running behind another row or in a window nobody is looking
+# at, a count that follows the host out of Mods, an old deadline closing a new count's row, the
+# same count coming back after it ran out, and a live region reading the button out every second.
+# The selftest drives the real condition bar and the MODUPD block with a clock it ticks itself.
+MODUPD_SELFTEST="$UI_DIR/mod_updates_countdown_selftest.js"
+if [ -f "$MODUPD_SELFTEST" ]; then
+  if out=$(node "$MODUPD_SELFTEST"); then printf '%s\n' "$out" | tail -1 | sed 's/^/  /'
+  else printf '%s\n' "$out" | sed 's/^/  /'; fail=1; fi
+else
+  echo "  the mod updates countdown selftest is missing: $MODUPD_SELFTEST"; fail=1
+fi
+
+echo "== 84. issues 35 and 36 in a real browser: toasts keep their place, the Gale line sticks, Dismiss counts =="
+# Drives Add from link with a hexium.gg link and the Gale review's Install from Hexium against a
+# stand-in host that takes 300 ms an answer, and reads the toast stack on every painted frame:
+# nothing moves up while a toast stands in it, the toast fired by an OK is born at the foot, a
+# double click sends one install, and no toast covers the review's buttons. Then the Gale line
+# opened from a hall scrolled to the foot of a long table, and the countdown's width, in English
+# and in the pseudo catalog. Same readiness question as 40.
+TRAVEL_PROBE="$UI_DIR/toast_travel_probe.js"
+if [ ! -f "$TRAVEL_PROBE" ]; then
+  echo "  the toast travel probe is missing: $TRAVEL_PROBE"; fail=1
+elif ! command -v node >/dev/null 2>&1; then
+  echo "  NOT RUN: there is no node on this box, so nothing read the page in a browser."
+elif ! ready=$(node "$SWITCH_PROBE" --check); then
+  printf '%s\n' "  NOT RUN: ${ready#switch names probe: }"
+else
+  if out=$(node "$TRAVEL_PROBE"); then printf '%s\n' "$out" | tail -1 | sed 's/^/  /'
   else printf '%s\n' "$out" | sed 's/^/  /'; fail=1; fi
 fi
 

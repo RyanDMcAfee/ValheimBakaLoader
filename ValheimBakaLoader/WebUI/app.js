@@ -1933,11 +1933,24 @@ window.addEventListener("resize",onWindowResize);
    the buttons that dialog is waiting on. The Log's console line used to push them up as
    well, while it sat at the foot of the Log; since 1.3.0 (issue 27) it stands over the
    lines at the top of the Log, out of the toasts' way, and lifting them for it only
-   covered more of the lines. */
+   covered more of the lines.
+   A toast already on screen keeps its place (issue 35, 1.3.4). The lift moves the whole
+   stack as one, and until 1.3.4 every dialog that opened carried the toasts alive at that
+   moment up to its buttons: a press that fired toasts and then opened another dialog (the
+   Hexium consent after a pasted link, the Gale review coming back after a row's install)
+   threw them up, down and up again. Now the lift is written at once while the stack is
+   empty, eased on the way down while toasts stand (a dialog closed, issue 29), and on the
+   way up it waits until the toasts on screen have gone. A toast fired while it waits is
+   born where the stack stands when that is clear of the dialog's buttons; when the stack
+   would cover them, the toasts on screen leave where they stand and the newcomer is born
+   above the buttons once they have gone. Nothing here asks for a frame: a hidden window
+   paints none, and its toasts still have to come and go. */
 const TOAST_BASE=42;    // matches the base offset in the .toasts rule in app.css
-function updateToastLift(){
+const TOAST_BTNS=".modal-bg.open:not(.reveal-ghost) .modal .mbtns";
+/* Where the stack belongs for the dialog open now. Reads the page, writes nothing. */
+function toastLiftMeasure(){
   let lift=0;
-  const btns=document.querySelector(".modal-bg.open:not(.reveal-ghost) .modal .mbtns");
+  const btns=document.querySelector(TOAST_BTNS);
   const app=$("#app");
   if(btns&&app){
     const r=btns.getBoundingClientRect(), a=app.getBoundingClientRect();
@@ -1947,7 +1960,110 @@ function updateToastLift(){
        dialog's upper half instead of vanishing. */
     lift=Math.min(lift,Math.max(0,Math.round(a.height)-TOAST_BASE-160));
   }
-  document.documentElement.style.setProperty("--toast-lift",Math.max(0,lift)+"px");
+  return Math.max(0,lift);
+}
+/* The lift on screen, a higher one waiting for the stack to empty, and until when the
+   stack is still easing down (a toast born before then would ride the slide). */
+let TOAST_LIFT_APPLIED=0, TOAST_LIFT_PENDING=null, TOAST_LIFT_EASING_UNTIL=0;
+/* Toasts waiting to be born above the buttons, oldest first, while the ones on screen go. */
+const TOAST_HELD=[];
+function toastLiftWrite(v,eased){
+  const box=$("#toasts");
+  TOAST_LIFT_PENDING=null;
+  if(v===TOAST_LIFT_APPLIED){
+    /* The same value changes nothing, and switching the transition off here would stop a
+       slide that is still running and drop the stack to its end at once. */
+    document.documentElement.style.setProperty("--toast-lift",v+"px");
+    return;
+  }
+  eased=!!eased&&!!box&&!revealReduced();
+  if(box&&!eased) box.classList.add("settle");
+  document.documentElement.style.setProperty("--toast-lift",v+"px");
+  /* Read the box once with the transition off, so the move is taken as done, then hand the
+     transition back for the next eased write. */
+  if(box&&!eased){ void box.offsetHeight; box.classList.remove("settle"); }
+  TOAST_LIFT_APPLIED=v;
+  TOAST_LIFT_EASING_UNTIL=eased?Date.now()+200:0;
+}
+/* Whether a toast on screen, not one already leaving, sits over the open dialog's buttons. */
+function toastStackCovers(box){
+  const btns=document.querySelector(TOAST_BTNS);
+  if(!btns||!box) return false;
+  const b=btns.getBoundingClientRect();
+  if(!(b.height>0)) return false;
+  for(const t of Array.from(box.children)){
+    if(t.classList.contains("out")) continue;
+    const r=t.getBoundingClientRect();
+    if(r.top<b.bottom&&r.bottom>b.top&&r.left<b.right&&r.right>b.left) return true;
+  }
+  return false;
+}
+/* The toasts on screen leave where they stand, through their own fade. */
+function toastStackLeave(box){
+  for(const t of Array.from(box.children)){
+    if(t.classList.contains("out")) continue;
+    t.classList.add("out");
+    setTimeout(()=>toastGone(t),320);
+  }
+}
+/* A toast taken off the screen, by its own timer, the three-at-a-time rule or a cover. The
+   last one to go lets a waiting lift be written and the held toasts be born. */
+function toastGone(t){
+  const box=t.parentNode; if(!box) return;
+  t.remove();
+  if(!box.children.length&&(TOAST_LIFT_PENDING!==null||TOAST_HELD.length)) updateToastLift();
+}
+function updateToastLift(){
+  const want=toastLiftMeasure();
+  const box=$("#toasts");
+  const n=box?box.children.length:0;
+  if(!n||want<=TOAST_LIFT_APPLIED){
+    toastLiftWrite(want,n>0);
+    if(TOAST_HELD.length) TOAST_HELD.splice(0).forEach(toastBirth);
+    return;
+  }
+  TOAST_LIFT_PENDING=want;
+  if(toastStackCovers(box)) toastStackLeave(box);
+}
+/* A toast reaching the screen. toast() hands it over in a microtask, so whatever the press
+   that fired it does in the same task (a dialog's OK closes that dialog) has been done. */
+function toastBirth(t){
+  const box=$("#toasts"); if(!box) return;
+  const wait=TOAST_LIFT_EASING_UNTIL-Date.now();
+  if(wait>0){ setTimeout(()=>toastBirth(t),wait); return; }
+  if(TOAST_HELD.length){ TOAST_HELD.push(t); return; }
+  if(TOAST_LIFT_PENDING!==null&&!box.children.length) updateToastLift();
+  box.appendChild(t);
+  if(TOAST_LIFT_PENDING!==null&&toastStackCovers(box)){
+    /* Born where the stack stands, it would sit on the buttons the dialog waits on. It is
+       taken back before anything is painted and born above them once the others have gone. */
+    t.remove();
+    TOAST_HELD.push(t);
+    toastStackLeave(box);
+    return;
+  }
+  /* three at a time, oldest first out - a taller stack just buries the controls */
+  while(box.children.length>TOAST_MAX) toastGone(box.firstElementChild);
+  setTimeout(()=>{t.classList.add("out");setTimeout(()=>toastGone(t),320);},TOAST_LIFE);
+}
+/* The open dialog can change height where it stands (the Gale review fills and folds its
+   Configs after it opened, and every dialog arrives through a short scale-in), so its button
+   row is measured again when it does. Watched from modalOpen, let go in modalClose. */
+let TOAST_LIFT_WATCH=null;
+function toastLiftWatch(m){
+  toastLiftUnwatch();
+  if(!m||typeof m.addEventListener!=="function") return;
+  const on=()=>{ if(TOAST_LIFT_WATCH&&TOAST_LIFT_WATCH.m===m) updateToastLift(); };
+  let ro=null;
+  try{ if(typeof ResizeObserver==="function"){ ro=new ResizeObserver(on); ro.observe(m); } }catch(_){ ro=null; }
+  m.addEventListener("animationend",on);
+  TOAST_LIFT_WATCH={m,ro,on};
+}
+function toastLiftUnwatch(){
+  const w=TOAST_LIFT_WATCH; TOAST_LIFT_WATCH=null;
+  if(!w) return;
+  try{ if(w.ro) w.ro.disconnect(); }catch(_){}
+  w.m.removeEventListener("animationend",w.on);
 }
 /* goPage still calls this by name; currentPage is already the new hall by then. */
 function setToastLift(){updateToastLift();}
@@ -2562,6 +2678,7 @@ function goPage(name){
   currentPage=name;
   try{subSync(name);}catch(_){}   /* the hall's sub-menu rolls out of its rail item, the last one's rolls shut */
   setToastLift();
+  try{modUpdOnPage(name);}catch(_){}   /* the mod updates row counts down in Mods only (issue 36) */
   if(name==="vikings"){try{renderVikCols();}catch(_){}}
   if(name==="world"){try{worldTab(WORLD_TAB);}catch(_){}}
   /* The armed cheat-mark switch sits in the Hearth's World upkeep group from 1.2.10, so it is
@@ -10457,11 +10574,11 @@ function toast(msg,opts){
   t.className="toast";
   t.innerHTML=(mark?`<span class="r">${esc(mark)}</span>`:"")+
     `<span>${esc(body)}</span><span class="tt">${clock()}</span>`;
-  const box=$("#toasts");
-  box.appendChild(t);
-  /* three at a time, oldest first out - a taller stack just buries the controls */
-  while(box.children.length>TOAST_MAX) box.firstElementChild.remove();
-  setTimeout(()=>{t.classList.add("out");setTimeout(()=>t.remove(),320);},TOAST_LIFE);
+  /* Born once the press that fired it has settled (issue 35). A dialog's OK runs before that
+     dialog closes, so a toast appended right here was born at the dialog's lift and slid
+     down a moment later. A microtask and not a frame: a hidden window paints no frames, and
+     its toasts still have to come and go. toastBirth (TOAST LIFT) places it and times it. */
+  queueMicrotask(()=>toastBirth(t));
 }
 
 /* ---------- SAGA TERMINAL ---------- */
@@ -12384,6 +12501,7 @@ function modalClose(){
   modalBg.classList.remove("open");
   modalBg.innerHTML="";
   MODAL_REDRAW=null;
+  toastLiftUnwatch();
   updateToastLift();
 }
 modalBg.addEventListener("mousedown",e=>{if(e.target===modalBg)modalClose();});
@@ -12418,6 +12536,7 @@ function modalOpen(html,again){
   wireDialogSwitches(modalBg);
   refreshScrollCues();
   updateToastLift();
+  toastLiftWatch(modalBg.firstElementChild);
   return modalBg.firstElementChild;
 }
 /**
@@ -13640,25 +13759,129 @@ function conditionPluginFailures(list,status){
     onDismiss:()=>{PLUGIN_FAIL_HIDDEN=sig;},
   });
 }
+/* MODUPD-BEGIN
+   The mod updates row (issue 36, 1.3.4). Review in Mods answers the row, so it closes it on
+   the way, the same as Dismiss: the same count is not raised again. And while the row stands
+   with the host in Mods, where the list it talks about is already on screen, Dismiss counts
+   ten seconds down and then closes it the same way. The count is keyed to the number of
+   updates, so a redraw of the hall (a sort, a letter in the search box) does not start it
+   again. It holds while the pointer or the focus is on the bar, while nobody is looking (the
+   window hidden or behind another one), and while another row has the bar. Leaving Mods drops
+   it and the row stays, with a plain Dismiss. Each second is plain text with no fade: a fade
+   every second would be one more light that never stops. */
 let MOD_UPDATES_HIDDEN=null;   // the waiting-update count the host has waved away
+const MOD_UPD_SECONDS=10;
+/* The countdown: {key,left} while it counts, else null, and the one clock that drives it. */
+let MOD_UPD_AUTO=null, MOD_UPD_TIMER=0;
 function conditionModUpdates(n){
   /* Nothing waiting any more: the updates were taken, so a later one is news again rather
      than something already dismissed. */
-  if(!n){MOD_UPDATES_HIDDEN=null;clearCondition("modUpdates");return;}
+  if(!n){MOD_UPDATES_HIDDEN=null;modUpdDisarm();clearCondition("modUpdates");return;}
   /* The Mods hall draws itself again for a great many small reasons: a sort click, a
      letter typed in the search box, a row status changing. Without this the row the host
      waved away came straight back on the next one of them. It is keyed to the count, so a
      mod that picks up an update afterwards raises the row again. */
   const key=String(n);
-  if(MOD_UPDATES_HIDDEN===key){clearCondition("modUpdates");return;}
+  if(MOD_UPDATES_HIDDEN===key){modUpdDisarm();clearCondition("modUpdates");return;}
+  /* Raised, or raised again, with the host in Mods: the count runs. The same count raised
+     again keeps the one already running. */
+  if(currentPage==="mods") modUpdArm(key);
   setCondition("modUpdates",{sev:"info",title:T("cond.mods.title"),
     msg:T("cond.mods.msg",{count:n}),
     actionsHtml:`<button class="btn btn-ember btn-sm" id="cbMods">${esc(T("cond.mods.review"))}</button>`,
     again:()=>conditionModUpdates(n),
-    wire:bar=>bar.querySelector("#cbMods").addEventListener("click",()=>goSection("mods")),
-    onDismiss:()=>{MOD_UPDATES_HIDDEN=key;},
+    modKey:key,
+    /* The press goes through a concise arrow to a named function on purpose: the first frame
+       gate walks out of the repaint through straight calls only, and a click handler written
+       as statements here would read to it as part of every repaint of the mod table. */
+    wire:bar=>{
+      bar.querySelector("#cbMods").addEventListener("click",()=>modUpdReview(key));
+      modUpdPaint(bar,false);
+    },
+    onDismiss:()=>{MOD_UPDATES_HIDDEN=key;modUpdDisarm();},
   });
 }
+/* Review in Mods: the row is answered, the same as Dismiss, and the host is taken to the list. */
+function modUpdReview(key){
+  MOD_UPDATES_HIDDEN=key;
+  modUpdDisarm();
+  clearCondition("modUpdates");
+  goSection("mods");
+}
+function modUpdArm(key){
+  /* The count already running goes on only while its row still stands: a row taken away
+     (a realm switch clears it) and raised again with the same number is a new row. */
+  if(MOD_UPD_AUTO&&MOD_UPD_AUTO.key===key&&CONDITIONS.has("modUpdates")) return;
+  MOD_UPD_AUTO={key,left:MOD_UPD_SECONDS};
+  if(!MOD_UPD_TIMER) MOD_UPD_TIMER=setInterval(modUpdTick,1000);
+}
+function modUpdDisarm(){
+  MOD_UPD_AUTO=null;
+  if(MOD_UPD_TIMER){clearInterval(MOD_UPD_TIMER);MOD_UPD_TIMER=0;}
+}
+/* Whether the count holds this second. */
+function modUpdHeld(bar){
+  if(bar.dataset.kind!=="modUpdates") return true;
+  if(document.hidden||S.windowActive===false) return true;
+  try{ if(bar.matches(":hover")) return true; }catch(_){}
+  const f=document.activeElement;
+  return !!(f&&f!==document.body&&bar.contains(f));
+}
+function modUpdTick(){
+  const a=MOD_UPD_AUTO, bar=$("#launchHold");
+  if(!a||!bar||currentPage!=="mods"||!CONDITIONS.has("modUpdates")){modUpdDisarm();return;}
+  if(modUpdHeld(bar)) return;
+  a.left--;
+  if(a.left>0){modUpdPaint(bar,false);return;}
+  /* Run out: the same road as a press on Dismiss. */
+  const c=CONDITIONS.get("modUpdates");
+  modUpdDisarm();
+  if(c&&c.onDismiss) c.onDismiss();
+  clearCondition("modUpdates");
+}
+/* Dismiss's words: the count while it runs, the plain word otherwise. While it counts the
+   button keeps the width of its widest count, so nothing beside it moves as the number gets
+   shorter. fade is for a change a press made (walking into Mods or out of it); the seconds
+   themselves change as plain text. */
+function modUpdPaint(bar,fade){
+  const btn=bar&&bar.querySelector("[data-cond-dismiss]"); if(!btn) return;
+  const a=MOD_UPD_AUTO;
+  let text=T("cond.btn.dismiss");
+  /* The bar is a polite live region. A screen reader saying the button's words again every
+     second would drown out everything else, so the button's own changes are not announced. */
+  btn.setAttribute("aria-live","off");
+  btn.style.minWidth="";
+  if(a){
+    const was=btn.textContent;
+    btn.textContent=T("cond.btn.dismiss.countdown",{seconds:MOD_UPD_SECONDS});
+    /* Rounded up: offsetWidth rounds a 197.2 px button down, and that fifth of a pixel came
+       and went with the "1" of "10". */
+    const w=Math.ceil(btn.getBoundingClientRect().width);
+    if(w>0) btn.style.minWidth=w+"px";
+    btn.textContent=was;
+    text=T("cond.btn.dismiss.countdown",{seconds:a.left});
+  }
+  if(fade) revealText(btn,text);
+  else btn.textContent=text;
+}
+/* goPage, with currentPage already the new hall: walking into Mods with the row up starts
+   the count, walking out drops it and the row stays. */
+function modUpdOnPage(name){
+  const bar=$("#launchHold");
+  const shown=!!bar&&bar.dataset.kind==="modUpdates";
+  if(name==="mods"){
+    const c=CONDITIONS.get("modUpdates");
+    if(!c||!c.modKey) return;
+    const had=!!MOD_UPD_AUTO;
+    modUpdArm(c.modKey);
+    if(shown&&!had) modUpdPaint(bar,true);
+    return;
+  }
+  if(!MOD_UPD_AUTO) return;
+  modUpdDisarm();
+  if(shown) modUpdPaint(bar,true);
+}
+/* MODUPD-END */
 /* Settings saved while the world was up. Valheim reads its whole configuration off the command
    line at launch, so a running server keeps what it started with no matter what is on disk: the
    change is real, it is saved, and it is simply not in force yet. The native side compares the

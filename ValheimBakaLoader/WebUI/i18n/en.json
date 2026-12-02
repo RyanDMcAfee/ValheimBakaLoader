@@ -1446,6 +1446,7 @@
     "srvupd.pill.blocked.title": { "lore": "BakaLoader cannot apply this update itself. Open Steam and update the dedicated server there." },
 
     "cond.btn.dismiss": { "lore": "Dismiss" },
+    "cond.btn.dismiss.countdown": { "lore": "Dismiss ({seconds})", "params": { "seconds": "number" } },
     "cond.launch.title.update_pending": { "lore": "Update waiting" },
     "cond.launch.title.build_changed": { "lore": "Build changed" },
     "cond.launch.update": { "lore": "Update server" },

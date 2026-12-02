@@ -1483,13 +1483,17 @@ select option,select optgroup{background:var(--iron-deeper);color:var(--bone)}
 /* ============ TOASTS ============
    Bottom right of the page area, clear of the status bar, never wider than 420px so a
    long line wraps instead of running across the hall. The newest lands at the bottom
-   and pushes the older ones up. --toast-lift raises the whole stack: app.js measures
-   the Saga console row and, while a dialog is open, that dialog's button row, so a
-   toast never covers something the host is being asked to answer. */
+   and pushes the older ones up. --toast-lift raises the whole stack: app.js measures,
+   while a dialog is open, that dialog's button row, so a toast never covers something
+   the host is being asked to answer. A toast on screen keeps its place (issue 35): the
+   lift moves only while the stack is empty, or downward, or after the toasts that would
+   cover a dialog's buttons have left where they stood. .settle is the write made with
+   no slide, so a toast born just after it does not ride one. */
 .toasts{position:absolute;left:auto;right:14px;bottom:calc(42px + var(--toast-lift,0px));z-index:88;
   width:420px;max-width:calc(100vw - 106px);
   display:flex;flex-direction:column;gap:8px;align-items:flex-end;pointer-events:none;
   transition:bottom .2s var(--ease)}
+.toasts.settle{transition:none}
 /* Nothing in a toast is clickable: it carries no dismiss and no link, and it lands over
    the bottom right of whatever is on screen, including an open dialog's list. Taking the
    pointer out of it means a RESTORE or a delete under one still takes the click. */
@@ -1505,6 +1509,12 @@ select option,select optgroup{background:var(--iron-deeper);color:var(--bone)}
 .toast.out{animation:toastOut .3s var(--ease) forwards}
 @keyframes toastIn{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
 @keyframes toastOut{to{opacity:0;transform:translateY(14px)}}
+/* Held still (the Reduce motion switch or the Windows setting, issue 37), a toast comes and
+   goes as a plain fade and the stack never slides: the 14 px rise and fall and the eased
+   lift are movement, the fade is not. */
+html.still .toasts{transition:none}
+html.still .toast{animation-name:fadeIn}
+html.still .toast.out{animation-name:revealOut}
 
 /* ============ NATIVE STATES (disabled controls) ============ */
 .btn:disabled{opacity:.45;cursor:not-allowed;filter:grayscale(.4) brightness(.85)}
@@ -2064,6 +2074,9 @@ select option,select optgroup{background:var(--iron-deeper);color:var(--bone)}
 .holdbar[data-sev=err]::before{background:var(--blood)}
 .holdbar[data-sev=err] .hbtitle{color:#F08078}
 .holdbar .hbrune{color:var(--amber);font-size:13px;line-height:1}
+/* The mod updates row's Dismiss counts seconds down in Mods (issue 36): figures of one width,
+   so the words do not shuffle inside the button from one second to the next. */
+.holdbar [data-cond-dismiss]{font-variant-numeric:tabular-nums}
 .holdbar .hbtitle{flex:none;font-family:var(--serif-small);letter-spacing:.14em;text-transform:uppercase;
   font-size:9px;color:var(--amber)}
 /* Same reason as the dialog body: this line carries a file name or a folder often enough
@@ -2137,6 +2150,10 @@ select option,select optgroup{background:var(--iron-deeper);color:var(--bone)}
 .galebox .galeid{flex:1 1 180px;min-width:120px;max-width:300px;font-size:11px}
 .galebox .galestatus{flex:1 0 100%;font-size:11px;line-height:1.55;color:var(--bone-faint-text);
   overflow-wrap:anywhere}
+/* In the Mods head since 1.3.4 (issue 36): a row of its own under the buttons, the whole width
+   of the head, so it sticks with the Follow button that opened it. The head's ResizeObserver
+   measures the taller head, so a row brought into view still lands below it. */
+#page-mods>.pagehead>.galebox{flex:1 0 100%;margin:2px 0 0}
 .modal .galetbl{width:100%;border-collapse:collapse;margin-top:8px;font-size:11px}
 .modal .galetbl th{text-align:left;font-weight:600;color:var(--bone-dim);padding:4px 6px;
   border-bottom:1px solid var(--bronze)}

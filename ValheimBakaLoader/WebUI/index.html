@@ -646,19 +646,22 @@ if (window.BAKA_STILL === true) document.documentElement.classList.add("still");
             <button class="btn btn-ghost btn-sm" id="modsRefreshBtn" style="margin-left:8px" title="Reads this realm's mod folder again from disk. The Thunderstore listing already held is reused, so no site is asked unless it is more than fifteen minutes old." data-i18n="mods.refresh.label" data-i18n-title="mods.refresh.title">ᛇ&nbsp; Refresh</button>
             <button class="btn btn-ghost btn-sm" id="scanBtn" style="margin-left:8px">ᛋ&nbsp; Scan Thunderstore</button>
             <button class="btn btn-ember btn-sm" id="updAllBtn" style="margin-left:8px">ᚱ&nbsp; Update all (2)</button>
+            <!-- The followed Gale profile: one id per realm, opened from the Follow button above.
+                 Gale is asked only after the first frame, when this hall opens and on Check now,
+                 and nothing installs until the host approves. It is the head's last row (1.3.4,
+                 issue 36): opened from a hall scrolled down the table, it stood in the body far
+                 above the rows on screen, behind the head that sticks, and the press looked like
+                 it did nothing. In the head it sticks with the button that opened it. -->
+            <div class="galebox" id="galeBox" style="display:none">
+              <button class="btn btn-ghost btn-sm" id="galeCheckBtn" title="Asks Gale for this profile's mod list and compares it with this server. Nothing is installed until you approve it." data-i18n="mods.gale.box.check" data-i18n-title="mods.gale.box.check.title">Check now</button>
+              <button class="btn btn-ghost btn-sm" id="galeForgetBtn" title="Stops following the profile. The mods it installed stay where they are." data-i18n="mods.gale.box.forget" data-i18n-title="mods.gale.box.forget.title" disabled>Forget</button>
+              <button class="btn btn-ember btn-sm" id="galeReviewBtn" style="display:none" data-i18n="mods.gale.box.review">Review</button>
+              <div class="galestatus" id="galeStatus" role="status" aria-live="polite"></div>
+            </div>
           </div>
           <div class="sectbody" id="sectBody-mods">
           <div class="modprog" id="modUpdProg" role="status" aria-live="polite" style="display:none"></div>
           <div id="bepinexRow" class="beprow-wrap" style="display:none"></div>
-          <!-- The followed Gale profile: one id per realm, opened from the Follow button above.
-               Gale is asked only after the first frame, when this hall opens and on Check now,
-               and nothing installs until the host approves. -->
-          <div class="galebox" id="galeBox" style="display:none">
-            <button class="btn btn-ghost btn-sm" id="galeCheckBtn" title="Asks Gale for this profile's mod list and compares it with this server. Nothing is installed until you approve it." data-i18n="mods.gale.box.check" data-i18n-title="mods.gale.box.check.title">Check now</button>
-            <button class="btn btn-ghost btn-sm" id="galeForgetBtn" title="Stops following the profile. The mods it installed stay where they are." data-i18n="mods.gale.box.forget" data-i18n-title="mods.gale.box.forget.title" disabled>Forget</button>
-            <button class="btn btn-ember btn-sm" id="galeReviewBtn" style="display:none" data-i18n="mods.gale.box.review">Review</button>
-            <div class="galestatus" id="galeStatus" role="status" aria-live="polite"></div>
-          </div>
           <div class="subval" id="modsPluginNote" style="display:none;margin:0 0 12px;font-family:inherit;font-size:11.5px;line-height:1.55;letter-spacing:.3px;color:var(--warn,#e0a35c)"></div>
           <!-- The ticked rows of the table (1.3.2): a count, three ways to tick, and the two switches.
                app.js draws it once the hall has rows and rolls it in through reveal. -->

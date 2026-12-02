@@ -99,6 +99,12 @@ function plant() {
   const box = document.getElementById("modSearch"); if (box) box.value = "";
   sortReset(S.modSort);
   renderMods();
+  /* The one mod with an update raises the mod updates row, and from 1.3.4 (issue 36) that row
+     closes itself ten seconds after it stands in Mods. Its roll away would move the hall in
+     the middle of a walk that is about the sort headers, so it is answered the way a host who
+     has read it answers it, before anything is measured. */
+  const dismiss = document.querySelector('#launchHold[data-kind="modUpdates"] [data-cond-dismiss]');
+  if (dismiss) dismiss.click();
 }
 
 function boxes() {

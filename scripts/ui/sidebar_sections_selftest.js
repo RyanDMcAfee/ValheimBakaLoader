@@ -236,7 +236,10 @@ test("5. every road in goes through goSection or unfolds with sectSet, and none 
     ['bar.querySelector("#cbCrashLog").addEventListener("click",()=>goSection("saga"))', "the condition bar's crash row"],
     ['bar.querySelector("#cbPluginLog").addEventListener("click",()=>goSection("saga"))', "the condition bar's plugin row"],
     ['bar.querySelector("#cbUnsavedSaga").addEventListener("click",()=>goSection("saga"))', "the condition bar's unsaved row"],
-    ['bar.querySelector("#cbMods").addEventListener("click",()=>goSection("mods"))', "the condition bar's mods row"],
+    /* 1.3.4 (issue 36): Review closes the row on the way, through modUpdReview, which lands
+       on the Mods section the same way. */
+    ['bar.querySelector("#cbMods").addEventListener("click",()=>modUpdReview(key))', "the condition bar's mods row"],
+    ['  clearCondition("modUpdates");\n  goSection("mods");\n}', "the condition bar's mods row, through modUpdReview"],
     ['goSection("world"); // land on Settings', "a new realm landing on its ports and paths"],
     ['await switchServer(r.ProfileName);goSection("world");', "a duplicated realm landing on Settings"],
     ['function openAppTab(focusId){\n  goPage("world"); sectSet("world",true);', "openAppTab"],

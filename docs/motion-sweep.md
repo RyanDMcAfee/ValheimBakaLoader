@@ -61,7 +61,7 @@ Each line: where, what it is, how it moves now.
 | 4349 `appUpdateModal` | the "why the button cannot work" line | rolls |
 | 4670, 4672 `renderModUpdateProgress` | the bulk update bar on the Mods page | rolls (flex in the stylesheet now, hidden in the markup); emptied after the roll |
 | 5458, 5520, 5535 `renderBepInExRow` | the BepInEx row above the mods table | rolls in; a row already on screen slides to its new height (revealSwap); emptied after the roll away |
-| 7052 `renderGaleBox` | the Gale profile box under its button | rolls |
+| 7052 `renderGaleBox` | the Gale profile box under its button; since 1.3.4 (issue 36) the last row of the Mods head, so it sticks with the button | rolls; the head grows with it and the hall's head stack is measured again by its ResizeObserver, so the rows slide under the taller head |
 | 7069 | the Review button in that box | fade (a button in a row) |
 | 7344, 7350 `galeCfgToggle` | a config preview in the Gale review dialog | drawn hidden and rolled in; rolls shut before the part is drawn again without it |
 | 7713 `galeSectSet` (added 1.3.0) | the Gale review dialog's two sections, Mods and Configs, through their chevrons and the Configs answer that has nothing to tick | rolls through reveal like the halls' sections; a folded body starts hidden in the dialog's markup; the head counts fade to their new words (`galeTicksShow`, 7703, through revealText) |
@@ -98,6 +98,8 @@ Each line: where, what it is, how it moves now.
 | `modStatusFade` in `renderMods` (1.3.1) | a Mods row's status pill whose words change when the table is drawn again (a Gale walk's Failed going back to the row's own state as the walk ends, Updating turning into its result) | the words fade in through revealText; the table is written whole on every redraw, so each row's words are read before and compared after by the row's key, and a row that was not there before arrives with the table as it always has |
 | `galeHexiumInstall` (1.3.1) | the Gale review after Install from Hexium on one of its rows | the consent dialog takes the review's place and the review comes back once the install and gale.rescan are done; both are dialogs, so both fade in and leave through fadeGhost like every other. The row's own button is drawn with the dialog and never shows or hides on a click |
 | `renderModTickBar` (1.3.2) | the bar of five buttons above the Mods table, with the ticked and hidden counts | drawn hidden in the markup (`#modTickBar`), rolled in through reveal once a scan has rows and rolled shut when the hall has none; the table below slides with it. A tick changes the counts in place through revealText and never redraws the bar or the table, so a box keeps the keyboard. A plain fade under reduced motion |
+| `toastBirth`, `toastStackLeave` (1.3.4, issue 35) | the toasts and the stack's lift over an open dialog | a toast is born once the press that fired it has settled (a microtask, never a frame), where the stack stands, and waits out a slide still running rather than riding it. A toast on screen never travels up: the lift moves at once while the stack is empty, eased only on the way down, and toasts that would cover a dialog's buttons leave early where they stand through their own `toastOut`. Held still (`html.still`) a toast comes and goes as a plain fade and the stack does not slide |
+| `modUpdPaint` (1.3.4, issue 36) | the Dismiss button of the mod updates row while it counts down in Mods | the seconds change as plain text with no fade, because a fade every second would be one more animation that never stops; walking into Mods or out of it fades the words through revealText; the button holds the width of its widest count, so nothing beside it moves |
 | 9114 `renderTermStream` (1.3.0) | the "N new lines, back to the top" chip over the Log, and the Log's Pause button | the chip floats over the top of the lines (`.termpane #termNew`) and fades in and out by its `hidden` class (opacity, then visibility, 0.2 s); it used to sit in the head row as `display:none` and shove the search box aside each time. The Pause button holds both of its words, Pause and Live, stacked in one cell and cross-fades between them, so it never changes width and nothing beside it moves. Neither moves, so reduced motion has nothing to take out |
 
 Stylesheet entrances brought to the rule (app.css): `.modal-bg` and `.palette-bg` fade in over
@@ -121,7 +123,7 @@ every dialog are a plain fade.
 | 8573, 8581 `filterPal` | the palette's rows under typing | a search narrowing a list on every keystroke |
 | 16276, 16277 `atlasMsg` | the map's message line | already fades: `.atlas-msg.hidden` is an opacity transition |
 | index.html | the 45 parts written with `style="display:none"`, and `#heraldPanels` | initial render and hidden templates: nothing is on screen to move |
-| toasts | | come and go by `toastIn`/`toastOut` as before |
+| toasts | | come and go by `toastIn`/`toastOut` as before; a plain fade when held still (1.3.4) |
 | `.page.active` | | the hall transition, as above |
 
 ## Behaviour kept

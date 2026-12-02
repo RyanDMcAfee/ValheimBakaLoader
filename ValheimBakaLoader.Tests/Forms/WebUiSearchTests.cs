@@ -684,10 +684,12 @@ namespace ValheimBakaLoader.Tests.Forms
             var js = AppJs();
             var condition = Between(js, "let MOD_UPDATES_HIDDEN=null;", "/* Settings saved while the world was up.");
 
-            Assert.Contains("if(!n){MOD_UPDATES_HIDDEN=null;clearCondition(\"modUpdates\");return;}", condition);
+            // 1.3.4 (issue 36): each road that takes the row away also stops its countdown in
+            // Mods (modUpdDisarm), so a count never runs on for a row that is gone.
+            Assert.Contains("if(!n){MOD_UPDATES_HIDDEN=null;modUpdDisarm();clearCondition(\"modUpdates\");return;}", condition);
             Assert.Contains("const key=String(n);", condition);
-            Assert.Contains("if(MOD_UPDATES_HIDDEN===key){clearCondition(\"modUpdates\");return;}", condition);
-            Assert.Contains("onDismiss:()=>{MOD_UPDATES_HIDDEN=key;},", condition);
+            Assert.Contains("if(MOD_UPDATES_HIDDEN===key){modUpdDisarm();clearCondition(\"modUpdates\");return;}", condition);
+            Assert.Contains("onDismiss:()=>{MOD_UPDATES_HIDDEN=key;modUpdDisarm();},", condition);
         }
 
         [Fact]

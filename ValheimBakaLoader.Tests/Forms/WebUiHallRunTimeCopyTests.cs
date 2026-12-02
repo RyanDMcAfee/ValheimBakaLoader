@@ -547,8 +547,10 @@ namespace ValheimBakaLoader.Tests.Forms
             // the guard above is still load bearing.
             var condition = Between(AppJs(), "function conditionModUpdates(n){", "\n}");
             // 1.2.18 routes the button through goSection, which lands on the Mods hall
-            // through goPage all the same.
-            Assert.Contains("()=>goSection(\"mods\")", condition);
+            // through goPage all the same. 1.3.4 (issue 36): Review closes the row on the
+            // way, so the concise arrow names modUpdReview, which goes on to goSection.
+            Assert.Contains("()=>modUpdReview(key)", condition);
+            Assert.Contains("goSection(\"mods\");", Between(AppJs(), "function modUpdReview(key){", "\n}"));
         }
     }
 }

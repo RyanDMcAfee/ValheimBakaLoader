@@ -136,7 +136,9 @@ namespace ValheimBakaLoader.Tests.Forms
             // redraws the identical row owes them a word for what it found.
             // 51 with the three for a followed Gale profile that moved: the row's title, its
             // counts, and Review.
-            new object[] { "cond.", 51 },
+            // 52 with Dismiss counting down on the mod updates row while it stands in Mods
+            // (1.3.4, issue 36): "Dismiss ({seconds})".
+            new object[] { "cond.", 52 },
         };
 
         [Theory]
