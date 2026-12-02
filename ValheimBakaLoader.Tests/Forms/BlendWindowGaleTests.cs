@@ -1518,6 +1518,72 @@ namespace ValheimBakaLoader.Tests.Forms
         private static Dictionary<string, JToken> ModRowsOf(JObject state) =>
             state["check"]!["rows"]!.ToDictionary(r => r.Value<string>("name")!, r => r);
 
+        /// <summary>A mod installed with the marker BakaLoader writes for a zip or a Hexium install.</summary>
+        private void InstallFrom(string fullName, string version, string source)
+        {
+            Install(fullName, version);
+            ModSourceMarkerFile.Write(Path.Combine(Plugins, fullName), new ModSourceMarker
+            {
+                Schema = ModSourceMarkerFile.CurrentSchema, Writer = "BakaLoader test", Source = source,
+                Owner = fullName.Split('-')[0], Name = fullName.Substring(fullName.IndexOf('-') + 1), Version = version,
+                InstalledUtc = DateTime.UtcNow,
+            });
+        }
+
+        /// <summary>
+        /// 1.3.4, issue 36-6: a test build from a zip or from Hexium above the profile's pin is a
+        /// kept row with no tick, even for a name on the remembered tick list, and counts nothing:
+        /// a profile whose only difference is a kept row raises no row in the condition bar. A
+        /// Thunderstore copy above the pin is still offered down to it, ticked, as before; and once
+        /// the pin passes the kept copy it is an ordinary update again.
+        /// </summary>
+        [Fact]
+        public async Task A_test_build_above_the_pin_is_kept_unticked_and_never_due()
+        {
+            Handler.Body = Meta(Stamp1, ("Owner-Package", true, 1, 2, 9), ("Other-Thing", true, 1, 2, 9), ("Third-Mod", true, 1, 2, 9));
+            InstallFrom("Owner-Package", "1.3.0-rc.1", ModSourceMarkerFile.LocalSource);
+            InstallFrom("Other-Thing", "1.3.0", ModSourceMarkerFile.HexiumSource);
+            Install("Third-Mod", "1.3.0");
+            await Follow();
+            StoredGaleLists(null, new List<string> { "Owner-Package", "Other-Thing", "Third-Mod" }, null, null);
+
+            var state = await Check();
+            var rows = ModRowsOf(state);
+            Assert.Equal("kept", rows["Owner-Package"].Value<string>("kind"));
+            Assert.Equal("local", rows["Owner-Package"].Value<string>("keptFrom"));
+            Assert.False(rows["Owner-Package"].Value<bool>("ticked"));
+            Assert.Equal("1.2.9", rows["Owner-Package"].Value<string>("profileVersion"));
+            Assert.Equal("1.3.0-rc.1", rows["Owner-Package"].Value<string>("serverVersion"));
+            Assert.Equal("kept", rows["Other-Thing"].Value<string>("kind"));
+            Assert.Equal("hexium", rows["Other-Thing"].Value<string>("keptFrom"));
+            Assert.False(rows["Other-Thing"].Value<bool>("ticked"));
+            Assert.Equal("update", rows["Third-Mod"].Value<string>("kind"));
+            Assert.True(rows["Third-Mod"].Value<bool>("downgrade"));
+            Assert.True(rows["Third-Mod"].Value<bool>("ticked"));
+            Assert.Null(rows["Third-Mod"].Value<string>("keptFrom"));
+            var check = (JObject)state["check"];
+            Assert.Equal(0, check.Value<int>("addCount"));
+            Assert.Equal(1, check.Value<int>("updateCount"));
+            Assert.True(check.Value<bool>("due"));
+
+            // Only the kept rows differ now: nothing to count, and no row in the condition bar.
+            Directory.Delete(Path.Combine(Plugins, "Third-Mod"), recursive: true);
+            Handler.Body = Meta(Stamp2, ("Owner-Package", true, 1, 2, 9), ("Other-Thing", true, 1, 2, 9));
+            var quiet = (JObject)(await Check())["check"];
+            Assert.Equal(0, quiet.Value<int>("addCount"));
+            Assert.Equal(0, quiet.Value<int>("updateCount"));
+            Assert.False(quiet.Value<bool>("due"));
+            Assert.Empty(Stored().GaleUnticked ?? new List<string>());
+
+            // The profile pins past the kept copy: an update again, ticked by the name rule.
+            Handler.Body = Meta("2026-10-08T08:00:00.000001+00:00", ("Owner-Package", true, 1, 3, 0), ("Other-Thing", true, 1, 2, 9));
+            var passed = ModRowsOf(await Check());
+            Assert.Equal("update", passed["Owner-Package"].Value<string>("kind"));
+            Assert.False(passed["Owner-Package"].Value<bool>("downgrade"));
+            Assert.True(passed["Owner-Package"].Value<bool>("ticked"));
+            Assert.Null(passed["Owner-Package"].Value<string>("keptFrom"));
+        }
+
         [Fact]
         public async Task A_first_review_ticks_nothing_and_a_tick_is_remembered_for_the_next()
         {

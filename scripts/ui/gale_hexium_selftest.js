@@ -34,6 +34,9 @@
  *  10. A status pill whose words change in a redraw fades them in through revealText, and one
  *      whose words did not change is left alone (the owner's no-jump rule).
  *  11. Every id the new code asks for is in the catalog, with no long dash and none of the banned words.
+ *  12. (1.3.4, issue 36-6) A kept row, a copy from a zip or from Hexium above the profile's pin, has
+ *      no tick even when the host side says ticked, says Kept with where it came from and both
+ *      versions, and Tick all, the review's Install and the unticks it writes never name it.
  *
  * Prints one line per rule and exits non zero on any failure.
  *
@@ -468,6 +471,50 @@ const prepared = (owner, name, version, token) => ({
       assert.ok(!/[\u2013\u2014]/.test(text), id + " carries a long dash");
       assert.ok(!/\b\u0041I\b/.test(text), id + " says a banned word");
     }
+  });
+
+  await test("12. a kept row has no tick, says why, and Tick all, Install and the unticks never name it (1.3.4)", async () => {
+    const KEPT = [
+      { name: "Owner-Plain", kind: "add", profileVersion: "1.0.0", serverVersion: null, ticked: true },
+      { name: "Owner-Zip", kind: "kept", keptFrom: "local", profileVersion: "1.2.9", serverVersion: "1.3.0-rc.1", ticked: false },
+      /* A host side that says ticked for a kept row is not believed. */
+      { name: "Owner-Hex", kind: "kept", keptFrom: "hexium", profileVersion: "1.2.9", serverVersion: "1.3.0", ticked: true },
+    ];
+    const p = page({ replies: {
+      "gale.untick": { ok: true, state: state(KEPT) },
+      "mods.addFromUrl": { Installed: true, Version: "1.0.0" },
+      "gale.rescan": { ok: true, state: state(KEPT.filter(r => r.name !== "Owner-Plain")) },
+      "gale.dismiss": { ok: true, state: state(KEPT) },
+    } });
+    const m = openReview(p, state(KEPT));
+
+    const zip = rowHtml(m.html, "Owner-Zip");
+    assert.ok(!zip.includes('type="checkbox"'), "a kept row can be ticked");
+    const words = { version: "1.3.0-rc.1", pin: "1.2.9" };
+    assert.ok(zip.includes('<span class="galestate kept" title="' + esc(T("mods.gale.dialog.kept.local.title", words)) + '">' + T("mods.gale.dialog.state.kept") + "<"),
+      "the zip row does not say Kept with why");
+    assert.ok(zip.includes(esc(T("mods.gale.dialog.version.kept", words))), "the zip row does not show both versions");
+    assert.ok(!zip.includes(T("mods.gale.dialog.older")), "a kept row is still called older");
+    const hex = rowHtml(m.html, "Owner-Hex");
+    assert.ok(!hex.includes('type="checkbox"'), "a kept row the host side called ticked can be ticked");
+    assert.ok(hex.includes('title="' + esc(T("mods.gale.dialog.kept.hexium.title", { version: "1.3.0", pin: "1.2.9" })) + '"'), "the Hexium row does not say it came from Hexium");
+    assert.ok(T("mods.gale.dialog.kept.local.title", words).includes("zip on this PC") && T("mods.gale.dialog.kept.hexium.title", words).includes("Hexium"));
+
+    p.context.galeTickAll("mods", true);
+    const st = p.get("GALE_DLG_ST");
+    assert.deepStrictEqual(Array.from(p.context.galeModTicks(st), t => t.row.name), ["Owner-Plain"], "a kept row counts in the section's ticks");
+    const plan = p.context.galePlan(st);
+    assert.deepStrictEqual(Array.from(plan.ticked, r => r.name), ["Owner-Plain"], "Tick all ticked a kept row");
+    assert.deepStrictEqual(Array.from(plan.unticked, r => r.name), [], "a kept row would be written to the unticks");
+    m.handlers.galeInstall();
+    await settle();
+
+    const adds = p.sent.filter(s => s.method === "mods.addFromUrl").map(s => s.params.url);
+    assert.strictEqual(adds.length, 1, "the walk sent other than the one add: " + adds.join(" "));
+    assert.ok(!adds.some(u => u.includes("/Zip/") || u.includes("/Hex/")), "the walk rolled a kept copy back to the pin");
+    const untick = p.sent.find(s => s.method === "gale.untick");
+    assert.ok(untick, "the ticks were not written");
+    assert.deepStrictEqual([Array.from(untick.params.unticked), Array.from(untick.params.ticked)], [[], ["Owner-Plain"]], "the unticks or ticks name a kept row");
   });
 
   console.log(failures.length

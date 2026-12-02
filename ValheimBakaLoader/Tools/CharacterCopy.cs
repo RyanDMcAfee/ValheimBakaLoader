@@ -35,6 +35,13 @@ namespace ValheimBakaLoader.Tools
         /// <summary>A file of that name is already there, so the copy would be refused.</summary>
         public bool CopyExists { get; init; }
 
+        /// <summary>
+        /// The file that is already there is BakaLoader's own copy of THIS character: a plain file,
+        /// not a link, in a folder that is not a link, that reads as a character named exactly
+        /// <see cref="CopyName"/>. Only then may a replace write over it (1.3.4, issue 36-5).
+        /// </summary>
+        public bool CopyOurs { get; init; }
+
         /// <summary>Why the file could not be read (a CharacterFile problem id), or null.</summary>
         public string Problem { get; init; }
     }
@@ -48,6 +55,37 @@ namespace ValheimBakaLoader.Tools
         public string Name { get; init; }
         public string SourceName { get; init; }
         public string Path { get; init; }
+
+        /// <summary>True when an earlier copy of the same character was written over.</summary>
+        public bool Replaced { get; init; }
+
+        /// <summary>Where the earlier copy was kept before it was written over, or null when nothing was.</summary>
+        public string BackupPath { get; init; }
+    }
+
+    /// <summary>
+    /// What a replace of an earlier test copy needs from the app around it (1.3.4, issue 36-5).
+    /// A copy call without one never writes over anything.
+    /// </summary>
+    public sealed class CharacterReplace
+    {
+        /// <summary>
+        /// The folder backups are kept under, BakaLoader's own <c>backups\characters</c>. Null
+        /// or blank refuses the replace, because nothing is written over without a backup.
+        /// </summary>
+        public string BackupRoot { get; init; }
+
+        /// <summary>Whether the Valheim game client is running now. Null asks the process list.</summary>
+        public Func<bool> GameClientRunning { get; init; }
+
+        /// <summary>The clock the backup folder is named by. Null is the real one.</summary>
+        public Func<DateTime> UtcNow { get; init; }
+
+        /// <summary>For a test: reads a file back after it was written. Null reads the disk.</summary>
+        internal Func<string, byte[]> ReadBack { get; init; }
+
+        /// <summary>For a test: runs after the backup and the new file are both written and read back, just before the swap.</summary>
+        internal Action<string> BeforeSwap { get; init; }
     }
 
     /// <summary>
@@ -68,9 +106,18 @@ namespace ValheimBakaLoader.Tools
     /// character is written beside it; a copy of a Steam Cloud character is written into
     /// characters_local, never into Steam's folder, so Steam is never handed a file it did not
     /// make and the copy is a plain local character the game lists like any other. The copy is a
-    /// new file and only ever a new file: it is opened with CreateNew, so a file that is already
-    /// there is refused rather than replaced, even when it appears between the check and the
-    /// write.
+    /// new file: it is opened with CreateNew, so a file that is already there is refused rather
+    /// than replaced, even when it appears between the check and the write.
+    /// </para>
+    /// <para>
+    /// The one exception is a replace the host asked for (1.3.4, issue 36-5), and the owner's
+    /// condition for it was a backup first. Only BakaLoader's own earlier copy of the SAME
+    /// character is ever written over: a plain file that reads as exactly name_bakaT, never the
+    /// source, never a link, and never while the Valheim game client runs, which would save its
+    /// own copy over the fresh one. The old bytes are written to BakaLoader's backups folder and
+    /// read back before the target is touched, the new bytes go to a file of their own beside it
+    /// and are read back too, and only then does one rename put them in place. Any failure on
+    /// the way leaves the old copy exactly as it was.
     /// </para>
     /// </summary>
     public static class CharacterCopy
@@ -213,7 +260,7 @@ namespace ValheimBakaLoader.Tools
                 if (!IsCharacterFileName(file)) continue;
 
                 string problem = null, name = null, copyName = null, copyFile = null;
-                var exists = false;
+                bool exists = false, ours = false;
                 try
                 {
                     if (IsLink(path)) problem = CharacterFile.NotACharacter;
@@ -223,7 +270,9 @@ namespace ValheimBakaLoader.Tools
                         name = info.Name;
                         copyName = info.Name + Suffix;
                         copyFile = CharacterFile.FileNameFor(copyName);
-                        exists = PathTaken(Path.Combine(copyDir, copyFile));
+                        var copyPath = Path.Combine(copyDir, copyFile);
+                        exists = PathTaken(copyPath);
+                        ours = exists && OurCopyBytes(path, copyDir, copyPath, copyName) != null;
                     }
                     else problem = why;
                 }
@@ -241,6 +290,7 @@ namespace ValheimBakaLoader.Tools
                     CopyName = copyName,
                     CopyFile = copyFile,
                     CopyExists = exists,
+                    CopyOurs = ours,
                     Problem = problem,
                 });
             }
@@ -257,7 +307,19 @@ namespace ValheimBakaLoader.Tools
         /// is written, a folder that is none of those, a file name with a path in it, a file that
         /// is not there, one that cannot be read as a character, and a copy that is already there.
         /// </summary>
-        public static CharacterCopyResult Copy(string saveRoot, string steamRoot, string folder, string file)
+        public static CharacterCopyResult Copy(string saveRoot, string steamRoot, string folder, string file) =>
+            Copy(saveRoot, steamRoot, folder, file, null);
+
+        /// <summary>
+        /// The copy, and with <paramref name="replace"/> a copy that may write over BakaLoader's
+        /// own earlier copy of the same character, after a backup of it (see the class notes).
+        /// Without it every refusal is the one above, word for word. With it a copy that is not
+        /// there yet is made exactly as without; one that is there is refused with
+        /// <c>characters.copy.notOurs</c> unless it is ours, <c>characters.copy.gameRunning</c>
+        /// while the game client runs, and <c>characters.copy.backupFailed</c> when the backup
+        /// could not be written or did not read back the same.
+        /// </summary>
+        public static CharacterCopyResult Copy(string saveRoot, string steamRoot, string folder, string file, CharacterReplace replace)
         {
             folder = (folder ?? string.Empty).Trim();
             file = (file ?? string.Empty).Trim();
@@ -307,9 +369,13 @@ namespace ValheimBakaLoader.Tools
             var copyFile = CharacterFile.FileNameFor(copyName);
             var target = Path.Combine(copyDir, copyFile);
             if (PathTaken(target))
-                throw new HostFacingException("characters.copy.exists",
-                    $"There is already a character file '{copyFile}', so '{info.Name}' was not copied. BakaLoader never writes over a character.",
-                    ("file", copyFile), ("name", info.Name));
+            {
+                if (replace == null)
+                    throw new HostFacingException("characters.copy.exists",
+                        $"There is already a character file '{copyFile}', so '{info.Name}' was not copied. BakaLoader never writes over a character.",
+                        ("file", copyFile), ("name", info.Name));
+                return Replace(replace, source, copyFolder, copyDir, target, copyFile, copyName, info);
+            }
 
             var renamed = CharacterFile.Rename(info, copyName);
 
@@ -381,7 +447,220 @@ namespace ValheimBakaLoader.Tools
             };
         }
 
-        /// <summary>A character's own file: ends in .fch and is not one of the game's backups of one.</summary>
+        /// <summary>What the new bytes of a replace are written under beside the target, before the one rename.</summary>
+        internal const string NewFileSuffix = ".bakaloader-new";
+
+        /// <summary>The Valheim game client's process name (valheim.exe). The dedicated server is valheim_server and is not it.</summary>
+        public const string GameClientProcessName = "valheim";
+
+        /// <summary>BakaLoader's character backups folder under its data folder, <c>backups\characters</c>.</summary>
+        public static string BackupRootUnder(string dataRoot) =>
+            string.IsNullOrWhiteSpace(dataRoot) ? null : Path.Combine(PathCheck.Expand(dataRoot), "backups", "characters");
+
+        /// <summary>
+        /// Whether a Valheim game client runs on this PC. A process list that cannot be read
+        /// answers yes: a replace is refused on a doubt, never made on one.
+        /// </summary>
+        public static bool GameClientRunning()
+        {
+            System.Diagnostics.Process[] found = null;
+            try
+            {
+                found = System.Diagnostics.Process.GetProcessesByName(GameClientProcessName);
+                return found.Length > 0;
+            }
+            catch (Exception)
+            {
+                return true;
+            }
+            finally
+            {
+                if (found != null) foreach (var p in found) p.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// The bytes of the file at <paramref name="target"/> when it is BakaLoader's own copy of the
+        /// character at <paramref name="source"/>, else null: not the source itself, not a link, in a
+        /// folder that is not a link, a plain file, and it reads as a character named exactly
+        /// <paramref name="copyName"/>. A hand renamed character, a damaged file, or a copy of some
+        /// other character under that file name is never anybody's to replace.
+        /// </summary>
+        private static byte[] OurCopyBytes(string source, string copyDir, string target, string copyName)
+        {
+            try
+            {
+                if (string.Equals(Path.GetFullPath(source), Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase)) return null;
+                if (IsLink(copyDir) || IsLink(target) || Directory.Exists(target) || !System.IO.File.Exists(target)) return null;
+                if (new FileInfo(target).Length > CharacterFile.MaxBytes) return null;
+                var bytes = System.IO.File.ReadAllBytes(target);
+                return CharacterFile.TryRead(bytes, out var info, out _) && string.Equals(info.Name, copyName, StringComparison.Ordinal)
+                    ? bytes
+                    : null;
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is ArgumentException || e is NotSupportedException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Writes over BakaLoader's own earlier copy with a fresh one, in the order the owner asked
+        /// for: the refusals, then the backup read back, then the new bytes beside the target read
+        /// back, then one rename. Until the rename the target is never opened for writing, so every
+        /// refusal and every failure before it leaves the old copy byte for byte as it was.
+        /// </summary>
+        private static CharacterCopyResult Replace(CharacterReplace replace, string source, string copyFolder, string copyDir,
+            string target, string copyFile, string copyName, CharacterFileInfo info)
+        {
+            var old = OurCopyBytes(source, copyDir, target, copyName);
+            if (old == null)
+                throw new HostFacingException("characters.copy.notOurs",
+                    $"'{copyFile}' is not BakaLoader's own copy of '{info.Name}', so it was not replaced.",
+                    ("file", copyFile), ("name", info.Name));
+
+            // The game saves the character it has loaded on its own schedule and on the way out, so
+            // a client that is up could write its copy over the fresh one, or over half of it.
+            if ((replace.GameClientRunning ?? GameClientRunning)())
+                throw new HostFacingException("characters.copy.gameRunning",
+                    $"Valheim is running on this PC, so '{copyFile}' was not replaced. Close the game and make the test copy again.",
+                    ("file", copyFile), ("name", info.Name));
+
+            var read = replace.ReadBack ?? System.IO.File.ReadAllBytes;
+            var backup = BackUp(replace, copyFolder, copyFile, old, info.Name, read);
+
+            var renamed = CharacterFile.Rename(info, copyName);
+            var temp = target + NewFileSuffix;
+
+            // CreateNew again: a file already at the new file's name (left by a run that stopped
+            // halfway, or put there) is not this call's, so it is refused and left alone.
+            FileStream stream;
+            try
+            {
+                stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                throw Failed(info.Name, e.Message);
+            }
+
+            try
+            {
+                using (stream)
+                {
+                    stream.Write(renamed, 0, renamed.Length);
+                    stream.Flush(true);
+                }
+
+                var back = read(temp);
+                if (back == null || !back.AsSpan().SequenceEqual(renamed)
+                    || !CharacterFile.TryRead(back, out var check, out _) || !string.Equals(check.Name, copyName, StringComparison.Ordinal))
+                    throw new IOException("it did not read back");
+                replace.BeforeSwap?.Invoke(temp);
+
+                // The target must still be the file the backup holds: anything that wrote to it
+                // since is not ours to throw away.
+                if (IsLink(copyDir) || IsLink(target) || !System.IO.File.Exists(target)
+                    || !System.IO.File.ReadAllBytes(target).AsSpan().SequenceEqual(old))
+                    throw new IOException("the old copy changed while it was being backed up");
+
+                // One rename in the same folder: the target is the old file or the new one, never
+                // a half of either.
+                System.IO.File.Move(temp, target, overwrite: true);
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                TryDeleteOurs(temp);
+                throw Failed(info.Name, e.Message);
+            }
+
+            byte[] landed;
+            try { landed = System.IO.File.ReadAllBytes(target); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { landed = null; }
+            if (landed == null || !landed.AsSpan().SequenceEqual(renamed))
+                throw new HostFacingException("characters.copy.failed",
+                    $"The copy of '{info.Name}' could not be written: it did not read back. The old copy is kept in {backup}.",
+                    ("name", info.Name), ("detail", "read back"));
+
+            return new CharacterCopyResult
+            {
+                Folder = copyFolder,
+                File = copyFile,
+                Name = copyName,
+                SourceName = info.Name,
+                Path = target,
+                Replaced = true,
+                BackupPath = backup,
+            };
+        }
+
+        private static HostFacingException Failed(string name, string detail) =>
+            new HostFacingException("characters.copy.failed",
+                $"The copy of '{name}' could not be written: {detail}", ("name", name), ("detail", detail));
+
+        /// <summary>
+        /// Writes the old copy's bytes into a new folder under the backups folder, named by the UTC
+        /// time, and reads them back. Returns the backup file's path. Throws
+        /// <c>characters.copy.backupFailed</c> when there is no backups folder, it or a folder on
+        /// the way is a link, the write fails, or the bytes read back differ; a backup file this
+        /// call made and that did not read back is taken away again, so no backup is ever kept
+        /// that is not the old copy.
+        /// </summary>
+        private static string BackUp(CharacterReplace replace, string copyFolder, string copyFile, byte[] old, string name,
+            Func<string, byte[]> read)
+        {
+            HostFacingException Refused(string detail) => new HostFacingException("characters.copy.backupFailed",
+                $"The old '{copyFile}' could not be backed up, so it was not replaced: {detail}",
+                ("file", copyFile), ("name", name), ("detail", detail));
+
+            var root = replace.BackupRoot;
+            if (string.IsNullOrWhiteSpace(root) || !Path.IsPathFullyQualified(root))
+                throw Refused("there is no backups folder");
+
+            var stamp = (replace.UtcNow ?? (() => DateTime.UtcNow))().ToUniversalTime()
+                .ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
+            string path = null;
+            var opened = false;
+            try
+            {
+                // Two replaces in one second each get a folder of their own.
+                for (var n = 1; n <= 50 && path == null; n++)
+                {
+                    var dir = Path.Combine(root, n == 1 ? stamp : stamp + "-" + n);
+                    if (PathTaken(dir)) continue;
+                    foreach (var step in new[] { Path.GetDirectoryName(root), root })
+                        if (!string.IsNullOrEmpty(step) && IsLink(step)) throw new IOException("the backups folder is a link");
+                    Directory.CreateDirectory(Path.Combine(dir, copyFolder));
+                    if (IsLink(dir) || IsLink(Path.Combine(dir, copyFolder))) throw new IOException("the backups folder is a link");
+                    path = Path.Combine(dir, copyFolder, copyFile);
+                }
+                if (path == null) throw new IOException("no free folder name under " + root);
+
+                using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    opened = true;
+                    stream.Write(old, 0, old.Length);
+                    stream.Flush(true);
+                }
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is ArgumentException || e is NotSupportedException)
+            {
+                // Only a file this call opened with CreateNew is taken away again.
+                if (opened) TryDeleteOurs(path);
+                throw Refused(e.Message);
+            }
+
+            byte[] back;
+            try { back = read(path); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { back = null; }
+            if (back == null || !back.AsSpan().SequenceEqual(old))
+            {
+                TryDeleteOurs(path);
+                throw Refused("it did not read back the same");
+            }
+            return path;
+        }
+
         internal static bool IsCharacterFileName(string file)
         {
             if (string.IsNullOrWhiteSpace(file)) return false;

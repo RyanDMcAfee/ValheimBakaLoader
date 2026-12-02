@@ -15,6 +15,10 @@
     * Gale review, one row per Hexium state (on Hexium, another version, not on Thunderstore
       three ways, and a removed build): each tag and each row button stays inside its cell,
       the button's words are not cut, and the dialog does not scroll sideways.
+    * (1.3.4, issue 36-6) The same review with two kept rows, a build from a zip and one from
+      Hexium above the profile's pin: no tick in either, Kept and both versions stay inside
+      their cells, the tooltip says why, and the dialog still does not scroll sideways. In
+      English that part of the review is shot to the 1.3.4 notes folder's shots/B4 as well.
   One screenshot, the Mods table in English (the pseudo table's status column is past the
   hall's edge at this width), goes to the folder named by BAKA_SHOTS (or the notes folder's
   shots/Q2).
@@ -31,6 +35,7 @@ const path = require("path");
 
 const ROOT = path.resolve(__dirname, "..", "..", "ValheimBakaLoader", "WebUI");
 const SHOTS = process.env.BAKA_SHOTS || path.resolve(__dirname, "..", "..", "..", "ValheimBakaLoader-131-notes", "shots", "Q2");
+const SHOTS_KEPT = process.env.BAKA_SHOTS || path.resolve(__dirname, "..", "..", "..", "ValheimBakaLoader-134-notes", "shots", "B4");
 
 const TYPES = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -120,6 +125,8 @@ function plantGale() {
         row("Owner-IndexWasDown", "4.0.0", "unreachable", "noPackage"),
         row("Owner-SwitchIsOff", "5.0.0", "off", "noPackage"),
         row("Owner-TakenAway", "6.1.0", "none", "noVersion"),
+        { name: "Owner-ZipTestBuild", kind: "kept", keptFrom: "local", untickedFrom: null, profileVersion: "1.2.9", serverVersion: "1.3.0-rc.1", downgrade: false, ticked: false },
+        { name: "Owner-HexiumTestBuild", kind: "kept", keptFrom: "hexium", untickedFrom: null, profileVersion: "2.0.0", serverVersion: "2.1.0", downgrade: false, ticked: true },
       ] } };
   galeDialog();
 }
@@ -142,6 +149,16 @@ function measureGale() {
     const name = btn.closest("tr").querySelector("td.mono").firstChild.textContent;
     out.push({ what: "button " + name, found: true, text: btn.textContent, ok: inside(btn, td), cut: btn.scrollWidth > btn.clientWidth + 1 });
   }
+  /* 1.3.4, issue 36-6: a kept row has no tick, and Kept and its two versions stay in their cells. */
+  for (const tag of m.querySelectorAll(".galetbl .galestate.kept")) {
+    const tr = tag.closest("tr"), td = tag.closest("td");
+    const name = tr.querySelector("td.mono").firstChild.textContent;
+    const ver = td.nextElementSibling;
+    out.push({ what: "kept " + name, found: true, text: tag.textContent + " | " + (ver ? ver.textContent : ""),
+      ok: inside(tag, td) && !!ver && ver.scrollWidth <= ver.clientWidth + 1 && !tr.querySelector('input[type="checkbox"]') && /Hexium|zip/.test(tag.title),
+      cut: tag.scrollWidth > tag.clientWidth + 1 });
+  }
+  if (m.querySelectorAll(".galetbl .galestate.kept").length !== 2) out.push({ what: "kept rows", found: false });
   out.push({ what: "dialog width", found: true, text: Math.round(m.getBoundingClientRect().width) + "px",
     ok: m.scrollWidth <= m.clientWidth + 1 && m.getBoundingClientRect().right <= window.innerWidth, cut: false });
   return out;
@@ -198,6 +215,19 @@ function measureGale() {
         const bad = !r.found || !r.ok || r.cut;
         say(bad, language.padEnd(3) + "gale review    " + r.what.padEnd(36) + JSON.stringify(r.text || "")
           + (bad ? "  << " + (!r.found ? "not drawn" : r.cut ? "its words are cut" : "it leaves its cell") : ""));
+      }
+      if (language === "en") {
+        fs.mkdirSync(SHOTS_KEPT, { recursive: true });
+        const file = path.join(SHOTS_KEPT, "b4_gale_kept_rows.png");
+        const box = await page.evaluate(() => {
+          const rows = [...document.querySelectorAll("#modalBg .galetbl .galestate.kept")].map(t => t.closest("tr"));
+          rows[0].scrollIntoView({ block: "center" });
+          const t = rows[0].closest("table").getBoundingClientRect(), a = rows[0].getBoundingClientRect(), b = rows[rows.length - 1].getBoundingClientRect();
+          const top = Math.max(0, a.top - 40), bottom = Math.min(window.innerHeight, b.bottom + 8);
+          return { x: Math.max(0, t.left - 8), y: top, width: Math.min(window.innerWidth - Math.max(0, t.left - 8), t.width + 16), height: Math.max(1, bottom - top) };
+        });
+        await page.screenshot({ path: file, clip: box });
+        shots.push(file);
       }
       await page.evaluate(() => { try { modalClose(); } catch (_) { /* none */ } });
       await page.waitForTimeout(300);

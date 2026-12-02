@@ -42,6 +42,119 @@ namespace ValheimBakaLoader.Tests.Tools
         private static GaleDiffRow Row(GaleProfileDiffResult diff, string name) =>
             Assert.Single(diff.Rows, r => r.Name == name);
 
+        // ------------------------------------------------------------------ kept (1.3.4, issue 36-6)
+
+        /// <summary>A profile pinning one mod at a version given as text, which Gale's own lines cannot carry.</summary>
+        private static GaleProfileMeta Pin(string name, string version, bool localFeed = false) => new GaleProfileMeta
+        {
+            Mods = new[] { new GaleProfileMod { Name = name, Enabled = true, Version = version } },
+            UpdatedAt = Stamp,
+            LocalFeed = localFeed,
+        };
+
+        private static List<InstalledMod> From(string folder, string version, string source)
+        {
+            var dash = folder.IndexOf('-');
+            return new List<InstalledMod>
+            {
+                new InstalledMod { Author = folder.Substring(0, dash), ModName = folder.Substring(dash + 1), InstalledVersion = version, InstalledSource = source },
+            };
+        }
+
+        /// <summary>
+        /// A test build put in from a zip or from Hexium, above the profile's pin: kept, with no
+        /// tick to give, and nothing to count or raise. The untick list naming it changes nothing:
+        /// it is still kept, not a refusal the review would write back.
+        /// </summary>
+        [Theory]
+        [InlineData("local", "1.3.0-rc.1", "1.2.9")]
+        [InlineData("hexium", "1.3.0", "1.2.9")]
+        [InlineData("LOCAL", "1.3.0-beta.2", "1.3.0-alpha.9")]
+        [InlineData("local", "1.3.0-rc.2", "1.3.0-rc.1")]
+        public void A_local_or_Hexium_copy_above_the_pin_is_kept_and_is_no_work(string source, string server, string pin)
+        {
+            foreach (var unticked in new[] { null, new[] { "Owner-Package" } })
+            {
+                var diff = GaleProfileDiff.Compare(Pin("Owner-Package", pin), From("Owner-Package", server, source), unticked);
+
+                var row = Row(diff, "Owner-Package");
+                Assert.Equal(GaleDiffKind.Kept, row.Kind);
+                Assert.Equal(source.ToLowerInvariant(), row.KeptFrom);
+                Assert.Equal(pin, row.ProfileVersion);
+                Assert.Equal(server, row.ServerVersion);
+                Assert.False(row.IsDowngrade);
+                Assert.Null(row.UntickedFrom);
+                Assert.Equal(0, diff.AddCount);
+                Assert.Equal(0, diff.UpdateCount);
+                Assert.Equal(0, diff.ChangedCount);
+                Assert.False(diff.HasWork);
+                Assert.False(GaleProfileDiff.IsDue(diff, "an older stamp"));
+            }
+        }
+
+        /// <summary>The pin catches up with the kept copy: Same at its version, an update again past it.</summary>
+        [Theory]
+        [InlineData("1.3.0-rc.1", GaleDiffKind.Same)]
+        [InlineData("1.3.0-rc.2", GaleDiffKind.Update)]
+        [InlineData("1.3.0", GaleDiffKind.Update)]
+        [InlineData("1.4.0", GaleDiffKind.Update)]
+        public void A_pin_that_reaches_or_passes_the_kept_copy_is_same_or_an_update_again(string pin, GaleDiffKind expected)
+        {
+            var diff = GaleProfileDiff.Compare(Pin("Owner-Package", pin), From("Owner-Package", "1.3.0-rc.1", "local"), null);
+
+            var row = Row(diff, "Owner-Package");
+            Assert.Equal(expected, row.Kind);
+            Assert.False(row.IsDowngrade);
+            Assert.Null(row.KeptFrom);
+            Assert.Equal(expected == GaleDiffKind.Update ? 1 : 0, diff.UpdateCount);
+        }
+
+        /// <summary>
+        /// What stays exactly as it was: a Thunderstore copy above the pin (no marker, or a marker
+        /// that says Thunderstore) is still an update down to the pin, and a version nobody can read
+        /// on either side is never kept.
+        /// </summary>
+        [Theory]
+        [InlineData(null, "1.3.0", "1.2.9", true)]
+        [InlineData("thunderstore", "1.3.0", "1.2.9", true)]
+        [InlineData("somewhere", "1.3.0", "1.2.9", true)]
+        [InlineData("local", "unknown", "1.2.9", false)]
+        [InlineData("local", "", "1.2.9", false)]
+        public void Anything_else_above_the_pin_behaves_as_before(string source, string server, string pin, bool downgrade)
+        {
+            var diff = GaleProfileDiff.Compare(Pin("Owner-Package", pin), From("Owner-Package", server, source), null);
+
+            var row = Row(diff, "Owner-Package");
+            Assert.Equal(GaleDiffKind.Update, row.Kind);
+            Assert.Equal(downgrade, row.IsDowngrade);
+            Assert.Null(row.KeptFrom);
+            Assert.Equal(1, diff.UpdateCount);
+            Assert.True(diff.HasWork);
+        }
+
+        /// <summary>
+        /// A test copy feed reads versions that may be unreadable on its own side; a kept row still
+        /// needs both readable, and the four part overload (name, version, hash, source) is the one
+        /// the bridge hands the copy's source through.
+        /// </summary>
+        [Fact]
+        public void A_test_copy_feed_keeps_only_on_two_readable_versions()
+        {
+            var readable = GaleProfileDiff.Compare(Pin("Owner-Package", "1.2.9", localFeed: true),
+                new[] { ("Owner-Package", "1.3.0", (string)"h1", (string)"local") }, null);
+            Assert.Equal(GaleDiffKind.Kept, Row(readable, "Owner-Package").Kind);
+
+            var unreadable = GaleProfileDiff.Compare(Pin("Owner-Package", "unknown", localFeed: true),
+                new[] { ("Owner-Package", "1.3.0", (string)"h1", (string)"local") }, null);
+            Assert.Equal(GaleDiffKind.Update, Row(unreadable, "Owner-Package").Kind);
+            Assert.False(Row(unreadable, "Owner-Package").IsDowngrade);
+
+            // The three part overload carries no source, so nothing it compares is ever kept.
+            var noSource = GaleProfileDiff.Compare(Pin("Owner-Package", "1.2.9", localFeed: true),
+                new[] { ("Owner-Package", "1.3.0", (string)"h1") }, null);
+            Assert.Equal(GaleDiffKind.Update, Row(noSource, "Owner-Package").Kind);
+        }
+
         [Fact]
         public void A_ticked_mod_the_server_does_not_have_is_an_add()
         {
@@ -262,8 +375,9 @@ namespace ValheimBakaLoader.Tests.Tools
         public void There_is_no_row_kind_that_removes_anything()
         {
             // 1.3.0 adds Changed (a test copy's rebuilt mod), which is an update, not a removal.
+            // 1.3.4 adds Kept (a zip or Hexium copy above the pin), which leaves the mod alone.
             Assert.Equal(
-                new[] { "Add", "Update", "Same", "Unticked", "Disabled", "NotInProfile", "Framework", "Changed" },
+                new[] { "Add", "Update", "Same", "Unticked", "Disabled", "NotInProfile", "Framework", "Changed", "Kept" },
                 System.Enum.GetNames(typeof(GaleDiffKind)));
         }
 

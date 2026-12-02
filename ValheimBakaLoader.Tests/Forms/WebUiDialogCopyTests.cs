@@ -132,7 +132,13 @@ namespace ValheimBakaLoader.Tests.Forms
         // 1.3.0: the Source line and its same-name form, the reason the two separate switches
         // stay on and the refusal of a save that would share them, the Steam Cloud character
         // choice and the note on where characters come from, and the taken name said with it.
-        [InlineData("realm.", 183)]
+        // 1.3.4 (issue 36-5): eleven for replacing a test character's earlier copy: the option,
+        // the switch with its tip, the note naming the backup, the two refusals that took the
+        // place of the old one (the switch off, and a file that is not ours), the running game,
+        // the toast, and the three the host side words. The retired "exists" stays in the
+        // catalog (released ids are additive) and sits on RETIRED_IDS in check_catalog.py, so it
+        // is counted here and nothing may ask for it any more.
+        [InlineData("realm.", 194)]
         [InlineData("barrow.", 54)]
         [InlineData("waystone.wiz.", 46)]
         [InlineData("world.wg.", 65)]
@@ -144,7 +150,10 @@ namespace ValheimBakaLoader.Tests.Forms
                                      .OrderBy(k => k, StringComparer.Ordinal).ToList();
 
             Assert.Equal(howMany, mine.Count);
-            foreach (var id in mine)
+            var retired = new[] { "realm.test.character.exists" };
+            foreach (var id in retired)
+                Assert.False(source.Contains("\"" + id + "\"", StringComparison.Ordinal), "app.js still asks for the retired " + id);
+            foreach (var id in mine.Except(retired))
             {
                 Assert.True(source.Contains("\"" + id + "\"", StringComparison.Ordinal),
                             "app.js never asks for " + id);

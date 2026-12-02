@@ -564,7 +564,8 @@ namespace ValheimBakaLoader.Tests.Forms
             File.WriteAllBytes(Path.Combine(local, "ragnar.fch"), CharacterFileTests.GameLayout.Build("Ragnar").File);
 
             var list = JArray.Parse(JsonConvert.SerializeObject(await Call("characters.list", new { })));
-            Assert.Equal(new[] { "copyExists", "copyFile", "copyName", "file", "folder", "name", "problem", "source" },
+            // 1.3.4 (issue 36-5) adds backupDir and copyOurs, for the replace of an earlier copy.
+            Assert.Equal(new[] { "backupDir", "copyExists", "copyFile", "copyName", "copyOurs", "file", "folder", "name", "problem", "source" },
                 ((JObject)list[0]).Properties().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal));
             var astrid = list.Single(r => r.Value<string>("name") == "Astrid");
             Assert.Equal("cloud", astrid.Value<string>("source"));

@@ -95,8 +95,11 @@ namespace ValheimBakaLoader.Forms
         /// up by. They differ for an author-less folder ("-Name" against "Name"), and a switch sent
         /// with the diff's name would find nothing. <see cref="Hash"/> is a hash of the mod's files,
         /// read only when the follow is a test copy, whose lines carry one too; null otherwise.
+        /// <see cref="Source"/> is where the copy came from as its marker says ("local", "hexium",
+        /// or null for Thunderstore), so a test build above the pin is kept (1.3.4, issue 36-6).
         /// </summary>
-        internal readonly record struct GaleInstalledMod(string Name, string Version, string FullName, bool Off, string Hash = null);
+        internal readonly record struct GaleInstalledMod(string Name, string Version, string FullName, bool Off, string Hash = null,
+            string Source = null);
 
         private void RegisterGaleRpcs()
         {
@@ -549,11 +552,14 @@ namespace ValheimBakaLoader.Forms
         private static IReadOnlyList<(string Name, string Version)> Pairs(IReadOnlyList<GaleInstalledMod> mods) =>
             mods?.Select(m => (m.Name, m.Version)).ToList();
 
-        /// <summary>What the comparison reads: each mod's name, version and the hash of its files, when it was read.</summary>
-        private static IEnumerable<(string Name, string Version, string Hash)> Triples(GaleCheckMemo memo) =>
+        /// <summary>
+        /// What the comparison reads: each mod's name, version, the hash of its files when it was
+        /// read, and where the copy came from.
+        /// </summary>
+        private static IEnumerable<(string Name, string Version, string Hash, string Source)> Triples(GaleCheckMemo memo) =>
             memo.Mods != null
-                ? memo.Mods.Select(m => (m.Name, m.Version, m.Hash))
-                : (memo.Installed ?? Array.Empty<(string Name, string Version)>()).Select(m => (m.Name, m.Version, (string)null));
+                ? memo.Mods.Select(m => (m.Name, m.Version, m.Hash, m.Source))
+                : (memo.Installed ?? Array.Empty<(string Name, string Version)>()).Select(m => (m.Name, m.Version, (string)null, (string)null));
 
         /// <summary>The status line when the realm's own mod folder could not be read.</summary>
         internal const string GaleUnreadableSentence = "mods.gale.check.unreadable";
@@ -577,7 +583,8 @@ namespace ValheimBakaLoader.Forms
                         string.IsNullOrWhiteSpace(m.Author) ? m.ModName : m.FullName,
                         localFeed ? TestCopyGaleFeed.VersionOf(m) : m.InstalledVersion,
                         m.FullName, m.Disabled,
-                        localFeed ? TestCopyGaleFeed.FolderHash(m) : null))
+                        localFeed ? TestCopyGaleFeed.FolderHash(m) : null,
+                        m.InstalledSource))
                     .ToList();
             }
             catch (Exception e)
@@ -725,6 +732,9 @@ namespace ValheimBakaLoader.Forms
             fullName = onServer?.FullName,
             off = onServer?.Off ?? false,
             kind = GaleKindWord(r.Kind),
+            // For a kept row (1.3.4, issue 36-6): "local" or "hexium", so the review can say where
+            // the copy above the pin came from. Null on every other row.
+            keptFrom = r.KeptFrom,
             untickedFrom = r.UntickedFrom == null ? null : GaleKindWord(r.UntickedFrom.Value),
             profileVersion = r.ProfileVersion,
             serverVersion = r.ServerVersion,
@@ -741,6 +751,7 @@ namespace ValheimBakaLoader.Forms
             GaleDiffKind.NotInProfile => "notInProfile",
             GaleDiffKind.Framework => "framework",
             GaleDiffKind.Changed => "changed",
+            GaleDiffKind.Kept => "kept",
             _ => "same",
         };
     }

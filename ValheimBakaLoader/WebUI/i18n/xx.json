@@ -2876,6 +2876,30 @@
     "mods.gale.dialog.state.same": {
       "translation": "[Ẋ Same Ẋ] ẊẊ"
     },
+    "mods.gale.dialog.state.kept": {
+      "translation": "[Ẋ Kept Ẋ] ẊẊ"
+    },
+    "mods.gale.dialog.version.kept": {
+      "translation": "[Ẋ {version}, the profile pins {pin} Ẋ] ẊẊẊẊẊẊ",
+      "params": {
+        "version": "text",
+        "pin": "text"
+      }
+    },
+    "mods.gale.dialog.kept.local.title": {
+      "translation": "[Ẋ This server's {version} was installed from a zip on this PC and is newer than the {pin} the profile pins, so it is kept: it has no tick and is never put back to {pin}. When the profile pins {version} or newer, it is offered as usual. Ẋ] ẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊ",
+      "params": {
+        "version": "text",
+        "pin": "text"
+      }
+    },
+    "mods.gale.dialog.kept.hexium.title": {
+      "translation": "[Ẋ This server's {version} was installed from Hexium and is newer than the {pin} the profile pins, so it is kept: it has no tick and is never put back to {pin}. When the profile pins {version} or newer, it is offered as usual. Ẋ] ẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊ",
+      "params": {
+        "version": "text",
+        "pin": "text"
+      }
+    },
     "mods.testcopy.check.gone": {
       "translation": "[Ẋ The test copy this server follows is not there any more. Press Forget, or follow another copy. Ẋ] ẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊ"
     },
@@ -6311,6 +6335,75 @@
     },
     "realm.test.character.where": {
       "translation": "[Ẋ Characters saved on this PC and in Steam Cloud are listed. A character you do not see here was last saved on another PC; open Valheim once on this one so it is downloaded. Ẋ] ẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊ"
+    },
+    "realm.test.character.option.replace": {
+      "translation": "[Ẋ {name}, replaces {copy} Ẋ] ẊẊẊẊ",
+      "params": {
+        "name": "text",
+        "copy": "text"
+      }
+    },
+    "realm.test.character.replace.label": {
+      "translation": "[Ẋ Replace the earlier copy Ẋ] ẊẊẊẊẊẊẊẊ"
+    },
+    "realm.test.character.replace.title": {
+      "translation": "[Ẋ Writes a fresh copy over BakaLoader's own earlier copy of this character, once the earlier one is backed up. Switch it off to keep the earlier copy as it is. Ẋ] ẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊ"
+    },
+    "realm.test.character.replace.note": {
+      "translation": "[Ẋ {copy} is written over with a fresh copy of {name}. The old {copy} is backed up first, to {folder}, and if that backup fails nothing is replaced. {name} itself is never changed. Ẋ] ẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊ",
+      "params": {
+        "name": "text",
+        "copy": "text",
+        "folder": "text"
+      }
+    },
+    "realm.test.character.exists.replace_off": {
+      "translation": "[Ẋ {copy} is already there and Replace the earlier copy is off. Switch it on to replace {copy}, or choose No character and play {copy} as it is. Ẋ] ẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊ",
+      "params": {
+        "copy": "text"
+      }
+    },
+    "realm.test.character.exists.not_ours": {
+      "translation": "[Ẋ There is already a character file {file}, and it is not BakaLoader's own copy of {name}, so BakaLoader will not write over it. Choose No character, or move {file} out of the characters folder first. Ẋ] ẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊ",
+      "params": {
+        "file": "text",
+        "name": "text"
+      }
+    },
+    "realm.test.character.game_running": {
+      "translation": "[Ẋ Valheim is running on this PC. Close the game first, so it cannot save over {copy} while it is being replaced. Ẋ] ẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊ",
+      "params": {
+        "copy": "text"
+      }
+    },
+    "realm.test.character.replaced.toast": {
+      "translation": "[Ẋ {source} copied as {name}, replacing the earlier {name}. The earlier one is backed up at {backup}. Ẋ] ẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊ",
+      "params": {
+        "source": "text",
+        "name": "text",
+        "backup": "text"
+      },
+      "mark": "ᛇ"
+    },
+    "realm.test.character.reason.not_ours": {
+      "translation": "[Ẋ '{file}' is not BakaLoader's own copy of '{name}', so it was not replaced. Ẋ] ẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊ",
+      "params": {
+        "file": "text",
+        "name": "text"
+      }
+    },
+    "realm.test.character.reason.game_running": {
+      "translation": "[Ẋ Valheim is running on this PC, so '{file}' was not replaced. Close the game and make the test copy again. Ẋ] ẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊ",
+      "params": {
+        "file": "text"
+      }
+    },
+    "realm.test.character.reason.backup_failed": {
+      "translation": "[Ẋ The old '{file}' could not be backed up, so it was not replaced: {detail} Ẋ] ẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊ",
+      "params": {
+        "file": "text",
+        "detail": "text"
+      }
     },
     "realm.test.reason.isolated": {
       "translation": "[Ẋ {name} is a test copy, so it keeps an install and a save folder of its own. Pick another folder that is only this realm's, or leave it as it is. Ẋ] ẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊ",

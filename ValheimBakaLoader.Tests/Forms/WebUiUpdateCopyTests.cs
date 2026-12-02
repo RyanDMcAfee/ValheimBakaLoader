@@ -386,7 +386,9 @@ namespace ValheimBakaLoader.Tests.Forms
             // 266 with 1.3.2's five for switching ticked mods in one go (issue 33): all switched
             // off, all switched on, some left as they were, nothing needing it, and a batch the
             // host refused whole.
-            Assert.Equal(266, marked.Count);
+            // 267 with 1.3.4's toast for a test character that replaced its earlier copy, naming
+            // the backup (issue 36-5).
+            Assert.Equal(267, marked.Count);
 
             // A one-character string literal of a glyph, followed by the space that always
             // rides with it: "ᛊ ". The two shapes in the page are toast("ᛊ "+T(id)) and the

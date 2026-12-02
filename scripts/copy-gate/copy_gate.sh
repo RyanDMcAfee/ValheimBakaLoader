@@ -1410,5 +1410,24 @@ else
   else printf '%s\n' "$out" | sed 's/^/  /'; fail=1; fi
 fi
 
+echo "== 87. issue 36-5 in a real browser: a test character replaces its earlier copy only after the dialog names the backup =="
+# 1.3.4. The owner's condition for replacing a test character was a backup first, said in the
+# dialog before anything is done. The test copy selftest holds the words and the order; this asks
+# the real page whether the switch and the note stand whole in the dialog in English and in the
+# pseudo locale at 1024x680, whether a running game stops the press before a realm is made, and
+# whether the copy then goes with replace and the toast and the Saga name the backup. Same
+# readiness question as 40.
+CHARREPLACE_PROBE="$UI_DIR/char_replace_probe.js"
+if [ ! -f "$CHARREPLACE_PROBE" ]; then
+  echo "  the character replace probe is missing: $CHARREPLACE_PROBE"; fail=1
+elif ! command -v node >/dev/null 2>&1; then
+  echo "  NOT RUN: there is no node on this box, so nothing read the page in a browser."
+elif ! ready=$(node "$SWITCH_PROBE" --check); then
+  printf '%s\n' "  NOT RUN: ${ready#switch names probe: }"
+else
+  if out=$(node "$CHARREPLACE_PROBE"); then printf '%s\n' "$out" | tail -1 | sed 's/^/  /'
+  else printf '%s\n' "$out" | sed 's/^/  /'; fail=1; fi
+fi
+
 [ $fail -eq 0 ] && echo "GATE: PASS" || echo "GATE: FAIL"
 exit $fail

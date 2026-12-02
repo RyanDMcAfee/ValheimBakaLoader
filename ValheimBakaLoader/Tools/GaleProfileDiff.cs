@@ -43,6 +43,16 @@ namespace ValheimBakaLoader.Tools
         /// never gives this. It is work, like an update, and the page shows it as one.
         /// </summary>
         Changed,
+
+        /// <summary>
+        /// On the server at a version ABOVE the one the feed pins, and the server's copy came
+        /// from a zip on this PC or from Hexium (1.3.4, issue 36-6): a test build the host put
+        /// in by hand on purpose. The follow would roll it back to the pin, so it is listed and
+        /// left alone: never ticked, never counted as work, never written to the unticks. Once
+        /// the pin reaches or passes the server's version the row is Same or Update again by
+        /// itself, because nothing about it was stored.
+        /// </summary>
+        Kept,
     }
 
     /// <summary>One row of the comparison.</summary>
@@ -76,6 +86,12 @@ namespace ValheimBakaLoader.Tools
         /// server follows the profile, so it is still an update, but the dialog can say so.
         /// </summary>
         public bool IsDowngrade { get; init; }
+
+        /// <summary>
+        /// For a <see cref="GaleDiffKind.Kept"/> row, where the server's copy came from: "local"
+        /// for a zip on this PC, "hexium" for Hexium. Null on every other row.
+        /// </summary>
+        public string KeptFrom { get; init; }
     }
 
     /// <summary>The whole comparison, rows grouped by kind, and what the profile carried that could not be read.</summary>
@@ -205,7 +221,8 @@ namespace ValheimBakaLoader.Tools
             // reinstalls it, which would also be the follow quietly overruling the host.
             var pairs = (installed ?? Enumerable.Empty<InstalledMod>())
                 .Where(m => m != null)
-                .Select(m => (Name: string.IsNullOrWhiteSpace(m.Author) ? m.ModName : m.FullName, Version: m.InstalledVersion));
+                .Select(m => (Name: string.IsNullOrWhiteSpace(m.Author) ? m.ModName : m.FullName, Version: m.InstalledVersion,
+                    Hash: (string)null, Source: m.InstalledSource));
             return Compare(meta, pairs, unticked);
         }
 
@@ -232,16 +249,34 @@ namespace ValheimBakaLoader.Tools
             IEnumerable<(string Name, string Version, string Hash)> installed,
             IEnumerable<string> unticked)
         {
+            var quads = (installed ?? Enumerable.Empty<(string, string, string)>())
+                .Select(m => (m.Item1, m.Item2, m.Item3, (string)null));
+            return Compare(meta, quads, unticked);
+        }
+
+        /// <summary>
+        /// The comparison with where each server copy came from beside its name, version and
+        /// hash: the InstalledSource a scan reads off the copy's marker ("local", "hexium", or
+        /// null for a Thunderstore copy). A copy from a zip or from Hexium that ranks above the
+        /// feed's pin is <see cref="GaleDiffKind.Kept"/>.
+        /// </summary>
+        public static GaleProfileDiffResult Compare(
+            GaleProfileMeta meta,
+            IEnumerable<(string Name, string Version, string Hash, string Source)> installed,
+            IEnumerable<string> unticked)
+        {
             var server = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var serverHash = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var serverSource = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var serverOrder = new List<string>();
-            foreach (var (name, version, hash) in installed ?? Enumerable.Empty<(string, string, string)>())
+            foreach (var (name, version, hash, source) in installed ?? Enumerable.Empty<(string, string, string, string)>())
             {
                 var n = name?.Trim();
                 if (string.IsNullOrEmpty(n) || server.ContainsKey(n)) continue;
                 // A folder with no version at all still has a version, it just cannot be read.
                 server[n] = string.IsNullOrWhiteSpace(version) ? "unknown" : version.Trim();
                 serverHash[n] = hash;
+                serverSource[n] = source;
                 serverOrder.Add(n);
             }
 
@@ -330,6 +365,22 @@ namespace ValheimBakaLoader.Tools
                     && !string.Equals(mod.ContentHash, hereHash, StringComparison.Ordinal))
                     kind = GaleDiffKind.Changed;
 
+                // A copy the host put in from a zip or from Hexium, above the pin, is theirs to
+                // keep: following the profile would roll a test build back to the release. Only a
+                // real downgrade counts, and that needs a readable version on both sides, so an
+                // unreadable one falls to the rules above. Asked before the unticks, so a row the
+                // host once said no to is still shown as kept rather than as a refusal.
+                var keptFrom = KeptSource(serverSource.TryGetValue(name, out var src) ? src : null);
+                if (kind == GaleDiffKind.Update && downgrade && keptFrom != null)
+                {
+                    rows.Add(new GaleDiffRow
+                    {
+                        Name = name, Kind = GaleDiffKind.Kept, KeptFrom = keptFrom,
+                        ProfileVersion = mod.Version, ServerVersion = serverVersion,
+                    });
+                    continue;
+                }
+
                 if (kind != GaleDiffKind.Same && saidNo.Contains(name))
                 {
                     rows.Add(new GaleDiffRow
@@ -353,6 +404,17 @@ namespace ValheimBakaLoader.Tools
             }
 
             return new GaleProfileDiffResult { Rows = rows, UpdatedAt = meta?.UpdatedAt, Skipped = skipped };
+        }
+
+        /// <summary>
+        /// "local" or "hexium" for a copy that holds off Thunderstore, the same two that
+        /// InstalledMod.HoldsOffThunderstore answers for, and null for anything else.
+        /// </summary>
+        private static string KeptSource(string source)
+        {
+            if (string.Equals(source, "local", StringComparison.OrdinalIgnoreCase)) return "local";
+            if (string.Equals(source, "hexium", StringComparison.OrdinalIgnoreCase)) return "hexium";
+            return null;
         }
 
         /// <summary>

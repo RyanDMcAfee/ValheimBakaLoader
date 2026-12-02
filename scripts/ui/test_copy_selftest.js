@@ -47,6 +47,12 @@
  *  13. A rename moves the page to the reply's names: the stored one for the realm and the
  *      in-game one for the title bar, which fades to it, and the app bar follows.
  *  14. Every refusal the test copy follow, the save and the forge can name is in HOST_SENTENCES.
+ *  15. (1.3.4, issue 36-5) A pick whose earlier copy is BakaLoader's own offers to replace it:
+ *      the option says so, the switch under it rolls in on, the note names the backup and its
+ *      folder, the switch off refuses before the forge, a file that is not ours is refused
+ *      whatever the switch says, a running game refuses before servers.create, only then is the
+ *      copy sent with replace, and the toast and the Saga line name the backup. The host side
+ *      backs up and reads back before the one rename, and asks the game first.
  *
  * Prints one line per rule and exits non zero on any failure.
  *
@@ -146,7 +152,7 @@ function page() {
   ].join("\n").replace(/^const /gm, "var ");
   vm.runInContext(code, context, { filename: "app.js#testcopy" });
   for (const name of ["testCopyName", "testCopyWorld", "testCopyNameProblem", "testCopyLockPublic",
-    "testCopyCharacterOptions", "testCopyCharacterProblem", "testCopyCharacterNote", "testCopyPayload",
+    "testCopyCharacterOptions", "testCopyCharacterProblem", "testCopyCharacterNote", "testCopyPayload", "testCopyCharacterReplaceable",
     "testCopyHead", "chipTestBadge", "chipHtml", "testCopyClean", "testCopySend", "testCopySourceLabel",
     "testCopyLockIsolation", "testCopyRenamed", "testCopyIsolatedRestore"])
     assert.strictEqual(typeof context[name], "function", name + " did not come out of the blocks");
@@ -231,9 +237,12 @@ test("4. the character drop down offers, refuses and explains from the list", ()
 
   assert.strictEqual(p.testCopyCharacterProblem(CHARS, ""), null);
   assert.strictEqual(p.testCopyCharacterProblem(CHARS, "characters_local/ragnar.fch"), null);
+  /* 1.3.4: a copy already there that the host side did not read as ours is never written over,
+     and the sentence says it is not BakaLoader's copy (the old "never writes over a character"
+     stopped being true when its own copy became replaceable; rule 15 has that case). */
   assert.strictEqual(p.testCopyCharacterProblem(CHARS, "characters_local/ylva.fch"),
-    T("realm.test.character.exists", { file: "ylva_bakat.fch", copy: "Ylva_bakaT" }));
-  assert.ok(/never writes over a character/.test(T("realm.test.character.exists", { file: "f", copy: "c" })));
+    T("realm.test.character.exists.not_ours", { file: "ylva_bakat.fch", name: "Ylva" }));
+  assert.ok(/will not write over it/.test(T("realm.test.character.exists.not_ours", { file: "f", name: "n" })));
   assert.strictEqual(p.testCopyCharacterProblem(CHARS, "characters/broken.fch"),
     T("realm.test.character.unreadable", { file: "broken.fch" }));
   assert.strictEqual(p.testCopyCharacterProblem(CHARS, "characters_local/gone.fch"), T("realm.test.character.gone"));
@@ -307,10 +316,10 @@ test("6. the wiring: the menu, the dialog, and the character after the realm", (
     'testCopyLockPublic(pubT,m.querySelector("#wsPublicLock"));',
     "if(duplicating&&!testing&&pubT&&source.listed)",
     "const takenTest=testing?testCopyNameProblem(testCopySend(name,testSrc,S.servers),S.servers):null;",
-    "const charProblem=testing?testCopyCharacterProblem(chars,charPick):null;",
+    "const charProblem=testing?testCopyCharacterProblem(chars,charPick,replacing()):null;",
     "if(testing) testCopyPayload(payload,source,S.servers);",
     'rpc("characters.list",{})',
-    'rpc("characters.copy",{folder:pickedChar.folder,file:pickedChar.file})',
+    'rpc("characters.copy",{folder:pickedChar.folder,file:pickedChar.file,replace:replacingChar})',
     'toast("ᛇ "+T("realm.test.character.done.toast"',
   ]) assert.ok(dialog.includes(needle), "the dialog no longer carries: " + needle);
 
@@ -457,13 +466,13 @@ test("12. Steam Cloud characters list beside the local ones, and the list lands 
   assert.strictEqual(options[2].label, T("realm.test.character.option.cloud", { option: T("realm.test.character.option", { name: "Ragnar", copy: "Ragnar_bakaT" }) }));
   assert.ok(options[2].label.endsWith("(Steam Cloud)"));
   assert.strictEqual(p.testCopyCharacterProblem(list, "cloud:76561198000000001/ylva.fch"),
-    T("realm.test.character.exists", { file: "ylva_bakat.fch", copy: "Ylva_bakaT" }), "a cloud row whose copy is there offers a second copy");
+    T("realm.test.character.exists.not_ours", { file: "ylva_bakat.fch", name: "Ylva" }), "a cloud row whose copy is there offers a second copy");
   assert.strictEqual(p.testCopyCharacterProblem(list, "cloud:76561198000000001/ragnar.fch"), null);
   const dialog = fn("async function addServerProfile(source)");
   assert.ok(/revealSwap\(m\.querySelector\("#wsCharField"\),\(\)=>\{[\s\S]*charSel\.innerHTML=testCopyCharacterOptions\(chars\)/.test(dialog), "the list lands with a jump");
   assert.ok(dialog.includes('id="wsCharWhere">${esc(T("realm.test.character.where"))}'));
   assert.ok(/Steam Cloud/.test(T("realm.test.character.where")) && /another PC/.test(T("realm.test.character.where")));
-  assert.ok(dialog.includes('rpc("characters.copy",{folder:pickedChar.folder,file:pickedChar.file})'), "a cloud row is not sent by its own folder");
+  assert.ok(dialog.includes('rpc("characters.copy",{folder:pickedChar.folder,file:pickedChar.file,replace:replacingChar})'), "a cloud row is not sent by its own folder");
   assert.ok(COPIER.includes("characters_local"), "a cloud copy does not land in characters_local");
 });
 
@@ -492,6 +501,85 @@ test("14. every refusal the follow, the save and the forge can name is in HOST_S
     assert.ok(row, id + " has no row in HOST_SENTENCES");
     assert.ok(KEYS[row[1]], "the catalog has no " + row[1]);
   }
+});
+
+test("15. an earlier copy that is ours is replaced only after the dialog says so and names the backup (1.3.4)", () => {
+  const p = page();
+  const DIR = "C:\\Data\\backups\\characters";
+  const list = [
+    { folder: "characters_local", source: "local", file: "ragnar.fch", name: "Ragnar", copyName: "Ragnar_bakaT", copyFile: "ragnar_bakat.fch", copyExists: true, copyOurs: true, backupDir: DIR, problem: null },
+    { folder: "characters_local", source: "local", file: "ylva.fch", name: "Ylva", copyName: "Ylva_bakaT", copyFile: "ylva_bakat.fch", copyExists: true, copyOurs: false, backupDir: null, problem: null },
+    { folder: "cloud:7", source: "cloud", file: "astrid.fch", name: "Astrid", copyName: "Astrid_bakaT", copyFile: "astrid_bakat.fch", copyExists: true, copyOurs: true, backupDir: DIR, problem: null },
+    /* A host side older than 1.3.4 says nothing of copyOurs: never offered a replace. */
+    { folder: "characters", source: "local", file: "bjorn.fch", name: "Bjorn", copyName: "Bjorn_bakaT", copyFile: "bjorn_bakat.fch", copyExists: true, problem: null },
+    { folder: "characters", source: "local", file: "eir.fch", name: "Eir", copyName: "Eir_bakaT", copyFile: "eir_bakat.fch", copyExists: false, copyOurs: true, problem: null },
+  ];
+  const options = p.testCopyCharacterOptions(list);
+  const label = v => options.find(o => o.value === v).label;
+  assert.strictEqual(label("characters_local/ragnar.fch"), T("realm.test.character.option.replace", { name: "Ragnar", copy: "Ragnar_bakaT" }));
+  assert.ok(/replaces/.test(label("characters_local/ragnar.fch")), "the option does not name the replace");
+  assert.strictEqual(label("characters_local/ylva.fch"), T("realm.test.character.option.exists", { name: "Ylva", copy: "Ylva_bakaT" }));
+  assert.strictEqual(label("cloud:7/astrid.fch"), T("realm.test.character.option.cloud", { option: T("realm.test.character.option.replace", { name: "Astrid", copy: "Astrid_bakaT" }) }));
+  assert.strictEqual(label("characters/bjorn.fch"), T("realm.test.character.option.exists", { name: "Bjorn", copy: "Bjorn_bakaT" }));
+  assert.strictEqual(label("characters/eir.fch"), T("realm.test.character.option", { name: "Eir", copy: "Eir_bakaT" }));
+  assert.deepStrictEqual(list.map(c => p.testCopyCharacterReplaceable(c)), [true, false, true, false, false]);
+  assert.strictEqual(p.testCopyCharacterReplaceable(null), false);
+  assert.strictEqual(p.testCopyCharacterReplaceable({ name: "X", copyExists: true, copyOurs: true, problem: "notACharacter" }), false);
+
+  /* The switch on: nothing refused, and the note says what is written over, that the old one is
+     backed up first and where, and that the character itself is never changed. Off: refused
+     before the forge, with the way to go on. */
+  assert.strictEqual(p.testCopyCharacterProblem(list, "characters_local/ragnar.fch", true), null);
+  const note = p.testCopyCharacterNote(list, "characters_local/ragnar.fch", true);
+  assert.strictEqual(note, T("realm.test.character.replace.note", { name: "Ragnar", copy: "Ragnar_bakaT", folder: DIR }));
+  assert.ok(note.includes("backed up first") && note.includes(DIR) && note.includes("never changed"), "the note does not name the backup and its folder: " + note);
+  assert.strictEqual(p.testCopyCharacterProblem(list, "characters_local/ragnar.fch", false),
+    T("realm.test.character.exists.replace_off", { copy: "Ragnar_bakaT" }));
+  assert.strictEqual(p.testCopyCharacterProblem(list, "characters_local/ragnar.fch"),
+    T("realm.test.character.exists.replace_off", { copy: "Ragnar_bakaT" }), "a call that says nothing of the switch replaces");
+  assert.strictEqual(p.testCopyCharacterNote(list, "characters_local/ragnar.fch", false), T("realm.test.character.exists.replace_off", { copy: "Ragnar_bakaT" }));
+  /* Not ours: refused with the switch on as well as off. */
+  for (const value of ["characters_local/ylva.fch", "characters/bjorn.fch"])
+    for (const on of [true, false])
+      assert.ok(/will not write over it/.test(p.testCopyCharacterProblem(list, value, on)), value + " with the switch " + on + " is not refused");
+
+  /* The dialog: the switch is drawn hidden and on, rolls in and out through reveal under the pick,
+     the note's words fade, the switch off clears a stale refusal, and the forge asks the switch. */
+  const dialog = fn("async function addServerProfile(source)");
+  assert.ok(dialog.includes('`<div class="togglerow" id="wsCharReplaceRow" style="display:none" title="${esc(T("realm.test.character.replace.title"))}">`')
+    && dialog.includes('<div class="toggle on" id="wsCharReplace"></div>'), "the replace switch is not drawn hidden and on");
+  assert.ok(dialog.includes("if(charRepRow) reveal(charRepRow,testCopyCharacterReplaceable(testCopyCharacter(chars,charSel.value)));"), "the switch does not roll in under the pick");
+  assert.ok(dialog.includes("if(charNote) revealText(charNote,testCopyCharacterNote(chars,charSel.value,replacing()));"), "the note does not follow the switch");
+  assert.ok(dialog.includes('charRep.addEventListener("click",()=>{charRep.classList.toggle("on");statusN.textContent="";paintCharNote();});'), "the switch does not repaint the note");
+
+  /* The order: refusals, then the game asked (and a running one refuses before anything is
+     forged), then servers.create, then the copy with replace once the realm stands. */
+  const problem = dialog.indexOf("const charProblem=testing?testCopyCharacterProblem(chars,charPick,replacing()):null;");
+  const asked = dialog.indexOf('Native.call("characters.gameRunning",{})');
+  const refused = dialog.indexOf('statusN.textContent=T("realm.test.character.game_running",{copy:replacePick.copyName});');
+  const create = dialog.indexOf('rpc("servers.create",payload)');
+  const copy = dialog.indexOf('rpc("characters.copy",{folder:pickedChar.folder,file:pickedChar.file,replace:replacingChar})');
+  assert.ok(problem > 0 && asked > problem && refused > asked && create > refused && copy > create, "the replace is not asked in order: " + [problem, asked, refused, create, copy]);
+  assert.ok(dialog.slice(refused, create).includes("return;"), "a running game does not stop the forge");
+  assert.ok(dialog.includes("const replacingChar=!!replacePick&&testCopyCharacterReplaceable(replacePick)&&replacing();"), "the replace is sent without the switch");
+  assert.ok(dialog.includes('toast("ᛇ "+T("realm.test.character.replaced.toast",{source:copied.sourceName,name:copied.name,backup:String(copied.backup||"")}));'),
+    "the toast after a replace does not name the backup");
+  assert.ok(/logLine\("ok","\[BakaLoader\] replaced character '"\+copied\.name\+"'[^\n]*backed up at "\+copied\.backup\);/.test(dialog), "the Saga does not log the backup path");
+  for (const id of ["realm.test.character.replace.label", "realm.test.character.replace.title", "realm.test.character.game_running",
+    "realm.test.character.replaced.toast", "realm.test.character.exists.replace_off"]) assert.ok(KEYS[id], "the catalog has no " + id);
+  assert.ok(/backed up/.test(T("realm.test.character.replace.title")), "the switch's tooltip does not say the earlier copy is backed up");
+
+  /* The host side: the RPCs, a replace only on a literal true, and the owner's order in the copier. */
+  assert.ok(TESTCOPY_CS.includes('RegisterRpc("characters.gameRunning"') && TESTCOPY_CS.includes('p?["replace"]?.Type == JTokenType.Boolean && p.Value<bool>("replace")'),
+    "the bridge does not answer gameRunning or replaces on a loose value");
+  assert.ok(TESTCOPY_CS.includes("copyOurs = c.CopyOurs,") && TESTCOPY_CS.includes("backupDir = c.CopyOurs ? CharacterBackupRoot : null,"), "the list does not say which copy is ours");
+  const replace = COPIER.slice(COPIER.indexOf("private static CharacterCopyResult Replace("), COPIER.indexOf("private static HostFacingException Failed("));
+  const ours = replace.indexOf("OurCopyBytes(source, copyDir, target, copyName)");
+  const game = replace.indexOf("(replace.GameClientRunning ?? GameClientRunning)()");
+  const backup = replace.indexOf("BackUp(replace, copyFolder, copyFile, old, info.Name, read)");
+  const temp = replace.indexOf("new FileStream(temp, FileMode.CreateNew");
+  const swap = replace.indexOf("System.IO.File.Move(temp, target, overwrite: true)");
+  assert.ok(ours > 0 && game > ours && backup > game && temp > backup && swap > temp, "the copier does not refuse, ask the game, back up, write the new file and swap, in that order: " + [ours, game, backup, temp, swap]);
 });
 
 console.log("");

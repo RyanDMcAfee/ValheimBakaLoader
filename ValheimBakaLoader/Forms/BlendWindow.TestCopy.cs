@@ -48,6 +48,24 @@ namespace ValheimBakaLoader.Forms
             ? CharacterSteamRootOverride
             : string.IsNullOrWhiteSpace(CharacterSaveRootOverride) ? CharacterCopy.FindSteamRoot() : null;
 
+        /// <summary>
+        /// Where a replaced test character's old copy is backed up, for a test to point at a temp
+        /// folder. Null means BakaLoader's own <c>backups\characters</c> under its data folder.
+        /// </summary>
+        internal string CharacterBackupRootOverride;
+
+        /// <summary>
+        /// The backups folder a replace writes into. A test that points the save folder at a temp
+        /// folder and names no backups folder gets none, so the replace is refused rather than
+        /// writing into the data folder of the PC the tests run on.
+        /// </summary>
+        private string CharacterBackupRoot => !string.IsNullOrWhiteSpace(CharacterBackupRootOverride)
+            ? CharacterBackupRootOverride
+            : string.IsNullOrWhiteSpace(CharacterSaveRootOverride) ? CharacterCopy.BackupRootUnder(AppDataRoot.BakaLoaderRoot) : null;
+
+        /// <summary>For a test: answers whether the game client runs, in place of the process list.</summary>
+        internal Func<bool> CharacterGameRunningOverride;
+
         private void RegisterTestCopyRpcs()
         {
             // This PC's characters, for the test copy dialog's drop down: the save folder's and
@@ -64,21 +82,45 @@ namespace ValheimBakaLoader.Forms
                         copyName = c.CopyName,
                         copyFile = c.CopyFile,
                         copyExists = c.CopyExists,
+                        // 1.3.4, issue 36-5: the file already there is BakaLoader's own copy of this
+                        // character, so the dialog may offer to replace it, and where the old one
+                        // would be backed up, so the dialog can say so before anything is done.
+                        copyOurs = c.CopyOurs,
+                        backupDir = c.CopyOurs ? CharacterBackupRoot : null,
                         problem = c.Problem,
                     })
                     .ToList()));
 
+            // Whether the Valheim game client is up, asked by the dialog before it makes a test copy
+            // whose character replaces an earlier copy, so the refusal comes before a realm is made.
+            // characters.copy asks again for itself; this answer only spares the host a realm.
+            RegisterRpc("characters.gameRunning", p => Task.Run<object>(() => new
+            {
+                running = (CharacterGameRunningOverride ?? CharacterCopy.GameClientRunning)(),
+            }));
+
             // A renamed copy of one character, written as a NEW file: beside it, or into
             // characters_local for a Steam Cloud character (never into Steam's folder). Refuses a
             // copy that is already there rather than writing over it; the refusals are CharacterCopy's.
+            // With replace:true (1.3.4, issue 36-5) BakaLoader's own earlier copy of the same
+            // character is written over, after a backup that is read back first. Anything but a
+            // literal true is no replace, so an older page or a stray value never writes over.
             RegisterRpc("characters.copy", async p =>
             {
                 var folder = p.Value<string>("folder");
                 var file = p.Value<string>("file");
                 var root = CharacterSaveRoot;
                 var steam = CharacterSteamRoot;
-                var copy = await Task.Run(() => CharacterCopy.Copy(root, steam, folder, file));
-                Logger.Information("Copied character '{0}' as '{1}' into {2}.", copy.SourceName, copy.Name, copy.Path);
+                var replace = p?["replace"]?.Type == JTokenType.Boolean && p.Value<bool>("replace")
+                    ? new CharacterReplace { BackupRoot = CharacterBackupRoot, GameClientRunning = CharacterGameRunningOverride }
+                    : null;
+                var copy = await Task.Run(() => CharacterCopy.Copy(root, steam, folder, file, replace));
+                if (copy.Replaced)
+                {
+                    Logger.Information("Backed up character '{0}' to {1} before replacing it.", copy.Name, copy.BackupPath);
+                    Logger.Information("Replaced character '{0}' with a fresh copy of '{1}' in {2}.", copy.Name, copy.SourceName, copy.Path);
+                }
+                else Logger.Information("Copied character '{0}' as '{1}' into {2}.", copy.SourceName, copy.Name, copy.Path);
                 return new
                 {
                     // Where the copy was written, always a save folder, and so always local.
@@ -87,6 +129,9 @@ namespace ValheimBakaLoader.Forms
                     file = copy.File,
                     name = copy.Name,
                     sourceName = copy.SourceName,
+                    replaced = copy.Replaced,
+                    // The backup file of the copy that was written over, or null.
+                    backup = copy.BackupPath,
                 };
             });
 

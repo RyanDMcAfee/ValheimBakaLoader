@@ -316,6 +316,9 @@ const HOST_SENTENCES=[
   {named:"characters.copy.unknownVersion", textId:"realm.test.character.reason.unknown_version"},
   {named:"characters.copy.exists",         textId:"realm.test.character.reason.exists"},
   {named:"characters.copy.failed",         textId:"realm.test.character.reason.failed"},
+  {named:"characters.copy.notOurs",        textId:"realm.test.character.reason.not_ours"},
+  {named:"characters.copy.gameRunning",    textId:"realm.test.character.reason.game_running"},
+  {named:"characters.copy.backupFailed",   textId:"realm.test.character.reason.backup_failed"},
   /* Removing a mod while a server is up. Windows will not let a loaded plugin be deleted,
      so this is a refusal now rather than a warning the host could walk past. */
   {named:"mods.remove.serverRunning",        textId:"mods.remove.reason.server_running"},
@@ -3562,6 +3565,13 @@ function testCopyLockPublic(pubT,note){
   if(note){note.textContent=T("realm.test.public.locked");reveal(note,true);}
   return true;
 }
+/* 1.3.4, issue 36-5: the picked character's copy is already there and is BakaLoader's own copy
+   of THIS character (the host side read it as exactly name_bakaT), so it may be replaced with a
+   fresh one, after a backup. A hand renamed file, or a host side older than 1.3.4 that does not
+   say copyOurs, is never offered a replace. */
+function testCopyCharacterReplaceable(c){
+  return !!(c&&c.name&&!c.problem&&c.copyExists&&c.copyOurs===true);
+}
 /* The character drop down's options from a characters.list answer. A character whose copy is
    already there can still be picked, so the refusal can say what to do about it, and one that
    could not be read is shown but cannot be picked. */
@@ -3574,6 +3584,7 @@ function testCopyCharacterOptions(list){
        can be told apart. Its copy is written to characters_local. */
     const where=label=>c.source==="cloud"?T("realm.test.character.option.cloud",{option:label}):label;
     if(c.problem||!c.name) out.push({value,label:where(T("realm.test.character.option.unreadable",{file:c.file})),disabled:true});
+    else if(testCopyCharacterReplaceable(c)) out.push({value,label:where(T("realm.test.character.option.replace",{name:c.name,copy:c.copyName})),disabled:false});
     else if(c.copyExists) out.push({value,label:where(T("realm.test.character.option.exists",{name:c.name,copy:c.copyName})),disabled:false});
     else out.push({value,label:where(T("realm.test.character.option",{name:c.name,copy:c.copyName})),disabled:false});
   }
@@ -3584,21 +3595,27 @@ function testCopyCharacter(list,value){
   if(!value) return null;
   return (list||[]).find(c=>c&&(c.folder+"/"+c.file)===value)||null;
 }
-/* What the note under the drop down says for the current pick. */
-function testCopyCharacterNote(list,value){
+/* What the note under the drop down says for the current pick. With replace on, a pick whose
+   earlier copy is ours says what is written over, that the old one is backed up first and where,
+   and that the character itself is never changed: the owner's condition, said before the press. */
+function testCopyCharacterNote(list,value,replace){
   if(!value) return T("realm.test.character.none.note");
   const c=testCopyCharacter(list,value);
-  return testCopyCharacterProblem(list,value)
+  if(replace&&testCopyCharacterReplaceable(c))
+    return T("realm.test.character.replace.note",{name:c.name,copy:c.copyName,folder:String(c.backupDir||"")});
+  return testCopyCharacterProblem(list,value,replace)
     ||T("realm.test.character.note",{name:c.name,copy:c.copyName});
 }
 /* Why the picked character cannot be copied, or null when it can (or none is picked). Asked
-   before anything is forged, so a refused character never leaves a realm half made. */
-function testCopyCharacterProblem(list,value){
+   before anything is forged, so a refused character never leaves a realm half made. A copy
+   already there is copied over only when it is ours and the replace switch is on. */
+function testCopyCharacterProblem(list,value,replace){
   if(!value) return null;
   const c=testCopyCharacter(list,value);
   if(!c) return T("realm.test.character.gone");
   if(c.problem||!c.name) return T("realm.test.character.unreadable",{file:c.file});
-  if(c.copyExists) return T("realm.test.character.exists",{file:c.copyFile,copy:c.copyName});
+  if(testCopyCharacterReplaceable(c)) return replace?null:T("realm.test.character.exists.replace_off",{copy:c.copyName});
+  if(c.copyExists) return T("realm.test.character.exists.not_ours",{file:c.copyFile,name:c.name});
   return null;
 }
 /* What servers.create is sent for a test copy, on top of what the Duplicate dialog sends: the
@@ -3698,6 +3715,10 @@ async function addServerProfile(source){
       (testing
         ?`<div class="field" id="wsCharField"><label>${esc(T("realm.test.character.label"))}</label>`+
            `<select id="wsChar"><option value="">${esc(T("realm.test.character.none"))}</option></select>`+
+           /* Shown only for a pick whose earlier copy is ours (1.3.4, issue 36-5). On to start
+              with, and the note under it says in so many words what that does. */
+           `<div class="togglerow" id="wsCharReplaceRow" style="display:none" title="${esc(T("realm.test.character.replace.title"))}">`+
+             `<span class="tl">${esc(T("realm.test.character.replace.label"))}</span><div class="toggle on" id="wsCharReplace"></div></div>`+
            `<div class="fieldnote" id="wsCharNote">${esc(Native.available?T("realm.test.character.loading"):T("realm.test.character.none.note"))}</div>`+
            `<div class="fieldnote" id="wsCharWhere">${esc(T("realm.test.character.where"))}</div></div>`
         :"")+
@@ -3751,8 +3772,17 @@ async function addServerProfile(source){
   }
   /* This PC's characters for the test copy's drop down, read when the dialog opens. */
   const charSel=m.querySelector("#wsChar"), charNote=m.querySelector("#wsCharNote");
+  const charRep=m.querySelector("#wsCharReplace"), charRepRow=m.querySelector("#wsCharReplaceRow");
   let chars=[];
-  const paintCharNote=()=>{if(charNote&&charSel) charNote.textContent=testCopyCharacterNote(chars,charSel.value);};
+  const replacing=()=>!!(charRep&&on(charRep));
+  /* The replace switch rolls in only under a pick whose earlier copy is ours, and the note's
+     words fade to what the pick and the switch now mean. */
+  const paintCharNote=()=>{
+    if(!charSel) return;
+    if(charRepRow) reveal(charRepRow,testCopyCharacterReplaceable(testCopyCharacter(chars,charSel.value)));
+    if(charNote) revealText(charNote,testCopyCharacterNote(chars,charSel.value,replacing()));
+  };
+  if(charRep) charRep.addEventListener("click",()=>{charRep.classList.toggle("on");statusN.textContent="";paintCharNote();});
   if(testing&&charSel){
     charSel.addEventListener("change",paintCharNote);
     if(Native.available){
@@ -3765,8 +3795,9 @@ async function addServerProfile(source){
           charSel.innerHTML=testCopyCharacterOptions(chars).map(o=>
             `<option value="${esc(o.value)}"${o.disabled?" disabled":""}>${esc(o.label)}</option>`).join("");
           if(keep&&testCopyCharacter(chars,keep)) charSel.value=keep;
-          if(charNote) charNote.textContent=chars.length?testCopyCharacterNote(chars,charSel.value):T("realm.test.character.empty");
+          if(charNote) charNote.textContent=chars.length?testCopyCharacterNote(chars,charSel.value,replacing()):T("realm.test.character.empty");
         });
+        if(chars.length&&charRepRow) reveal(charRepRow,testCopyCharacterReplaceable(testCopyCharacter(chars,charSel.value)));
       });
     }
   }
@@ -3892,7 +3923,7 @@ async function addServerProfile(source){
     /* The character, refused here before anything is forged rather than after a realm
        has been made for it. */
     const charPick=testing&&charSel?charSel.value:"";
-    const charProblem=testing?testCopyCharacterProblem(chars,charPick):null;
+    const charProblem=testing?testCopyCharacterProblem(chars,charPick,replacing()):null;
     if(charProblem){statusN.textContent=charProblem;if(charSel) charSel.focus();return;}
     /* The world name is held to the same rule the World field and Copy world as
        hold one to. The forge used to send whatever was typed: an unusable name got
@@ -3928,6 +3959,21 @@ async function addServerProfile(source){
       return;
     }
     okB.disabled=true; okB.textContent=T("realm.new.working");
+    /* 1.3.4, issue 36-5: a character that replaces its earlier copy is refused here while the
+       game runs, before a realm is made for it (the game could save over the fresh copy).
+       characters.copy asks again for itself; no answer here leaves that to it. */
+    const replacePick=testing?testCopyCharacter(chars,charPick):null;
+    const replacingChar=!!replacePick&&testCopyCharacterReplaceable(replacePick)&&replacing();
+    if(replacingChar){
+      const game=await Native.call("characters.gameRunning",{}).catch(()=>null);
+      if(!m.isConnected) return;
+      if(game&&game.running===true){
+        okB.disabled=false; okB.textContent=okLabel();
+        statusN.textContent=T("realm.test.character.game_running",{copy:replacePick.copyName});
+        if(charSel) charSel.focus();
+        return;
+      }
+    }
     statusN.textContent=on(iso)?T("realm.new.status.provisioning"):T("realm.new.status.saving");
     const payload={
       name, world,
@@ -3957,8 +4003,13 @@ async function addServerProfile(source){
        that turned up since the dialog looked) leaves the realm as it is and says why. */
     const pickedChar=testCopyCharacter(chars,charPick);
     if(testing&&pickedChar){
-      const copied=await rpc("characters.copy",{folder:pickedChar.folder,file:pickedChar.file});
-      if(copied!==FAIL&&copied){
+      const copied=await rpc("characters.copy",{folder:pickedChar.folder,file:pickedChar.file,replace:replacingChar});
+      if(copied!==FAIL&&copied&&copied.replaced===true){
+        /* The Saga names the backup's path, so the earlier copy can be found again. */
+        toast("ᛇ "+T("realm.test.character.replaced.toast",{source:copied.sourceName,name:copied.name,backup:String(copied.backup||"")}));
+        logLine("ok","[BakaLoader] replaced character '"+copied.name+"' with a fresh copy of '"+copied.sourceName+"' for test copy '"+created.ProfileName+"'; the earlier one is backed up at "+copied.backup);
+      }
+      else if(copied!==FAIL&&copied){
         toast("ᛇ "+T("realm.test.character.done.toast",{source:copied.sourceName,name:copied.name}));
         logLine("ok","[BakaLoader] copied character '"+copied.sourceName+"' as '"+copied.name+"' for test copy '"+created.ProfileName+"'");
       }
@@ -8773,6 +8824,15 @@ function galeDialogRows(st){
       continue;
     }
     if(r.kind==="same"){same.push({name:String(r.name),version:String(r.serverVersion||r.profileVersion||"")});continue;}
+    /* 1.3.4, issue 36-6: a copy from a zip or from Hexium above the profile's pin is kept. It is
+       listed so the host sees why the follow leaves it, and held: no tick, never installed by
+       the review's Install, never written to the unticks. */
+    if(r.kind==="kept"){
+      rows.push({name:String(r.name),kind:"kept",profileVersion:r.profileVersion,serverVersion:r.serverVersion,
+        ticked:false,downgrade:false,notAvailable:false,hexium:null,goneKind:null,held:true,
+        keptFrom:r.keptFrom==="hexium"?"hexium":"local"});
+      continue;
+    }
     /* A rebuilt mod on a test copy (kind changed: the same version, other files) is offered
        the way an update is, with its own word beside it. */
     if(kind!=="add"&&kind!=="update"&&kind!=="changed") continue;
@@ -8830,7 +8890,7 @@ function galePlan(st){
     ticked:rows.filter(r=>galeModTicked(r)),
     /* A not available row left unticked is the host leaving it, not saying no to it: it is
        not written to the unticks, so it is offered again when the profile pins another. */
-    unticked:rows.filter(r=>!galeModTicked(r)&&!r.notAvailable),
+    unticked:rows.filter(r=>!galeModTicked(r)&&!r.notAvailable&&!r.held),
     paths:galeCfgTicks(st).filter(f=>f.ticked).map(f=>f.path),
     /* Config files offered at all: a press with none of them ticked still stores that choice. */
     cfgOffered:galeCfgTicks(st).length>0,
@@ -8878,6 +8938,8 @@ function galeCfgToolsHtml(st){
 }
 const GALE_COLS='<colgroup><col class="galecoltick"><col><col class="galecolstate"><col class="galecolver"></colgroup>';
 function galeVersionHtml(r){
+  if(r.kind==="kept")
+    return esc(T("mods.gale.dialog.version.kept",{version:String(r.serverVersion||""),pin:String(r.profileVersion||"")}));
   const v=r.kind==="update"
     ?esc(T("mods.gale.dialog.version.update",{from:String(r.serverVersion||""),to:String(r.profileVersion||"")}))
     :esc(r.profileVersion||"");
@@ -8912,13 +8974,22 @@ function galeHexiumBtnHtml(r){
     return `<div class="galehexbtn"><button type="button" class="btn btn-ghost btn-sm" data-gale-hexium-page="${esc(r.name)}">${esc(T("mods.gale.dialog.on_hexium.open"))}</button></div>`;
   return "";
 }
+/* A work row's state word: Add, Update, or Kept with why in its tooltip (1.3.4, issue 36-6). */
+function galeStateHtml(r){
+  if(r.kind==="kept"){
+    const words={version:String(r.serverVersion||""),pin:String(r.profileVersion||"")};
+    const tip=r.keptFrom==="hexium"?T("mods.gale.dialog.kept.hexium.title",words):T("mods.gale.dialog.kept.local.title",words);
+    return `<span class="galestate kept" title="${esc(tip)}">${esc(T("mods.gale.dialog.state.kept"))}</span>`;
+  }
+  return `<span class="galestate ${r.kind==="add"?"add":"update"}">${esc(r.kind==="add"?T("mods.gale.dialog.state.add"):T("mods.gale.dialog.state.update"))}</span>`;
+}
 /* The Mods section: one table, ticks first, the mod, its state and its version or versions. */
 function galeModsHtml(st){
   const {rows,disabled,onlyHere,same}=galeDialogRows(st);
   const tick=(r,label)=>`<input type="checkbox" data-gale-row="${esc(r.name)}"${galeModTicked(r)?" checked":""} aria-label="${esc(label)}">`;
   const work=rows.map(r=>
     `<tr><td>${r.held?"":tick(r,T("mods.gale.dialog.tick.aria",{name:r.name}))}</td><td class="mono">${esc(r.name)}${galeHexiumBtnHtml(r)}</td>`+
-    `<td><span class="galestate ${r.kind==="add"?"add":"update"}">${esc(r.kind==="add"?T("mods.gale.dialog.state.add"):T("mods.gale.dialog.state.update"))}</span></td>`+
+    `<td>${galeStateHtml(r)}</td>`+
     `<td class="mono">${galeVersionHtml(r)}</td></tr>`).join("");
   const here=onlyHere.map(r=>
     `<tr><td>${r.off?"":tick(r,T("mods.gale.only_here.off.aria",{name:r.name}))}</td><td class="mono">${esc(r.name)}</td>`+

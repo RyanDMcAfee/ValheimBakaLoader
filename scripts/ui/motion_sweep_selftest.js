@@ -43,6 +43,8 @@
  *      head, the mod updates countdown's seconds are plain text, and the record names all three.
  *  12. 1.3.4 (issue 36-2): the warning line a server starting or stopping changes under an open
  *      dialog rolls in and out through reveal and fades its words, and the record names it.
+ *  13. 1.3.4 (issue 36-5): the test copy's replace switch rolls in and out under the character
+ *      pick through reveal, drawn hidden in the markup, and the note under it fades its words.
  *
  * Prints one line per rule and exits non zero on any failure.
  *
@@ -335,6 +337,20 @@ test("12. a dialog's run state line rolls in and out in place, and the dialog is
   assert.ok(warn.includes("reveal(line,false,{done:()=>{if(line._leaving) line.remove();}});"), "a warning line vanishes rather than rolling away");
   assert.ok(!/style\.display/.test(warn), "the warning line writes style.display by hand");
   assert.ok(RECORD.includes("`modalWarn` (1.3.4, issue 36-2)"), "docs/motion-sweep.md does not record the run state line");
+});
+
+test("13. the test copy's replace switch rolls in under the pick and its note fades its words (1.3.4)", () => {
+  /* Issue 36-5: a character whose earlier copy is BakaLoader's own gets a switch to replace it.
+     It comes and goes as the pick changes, so it is written hidden and rolls through reveal,
+     and the note under it changes its words through revealText, never by a display by hand. */
+  const dialog = body("async function addServerProfile(source){");
+  assert.ok(dialog.includes('`<div class="togglerow" id="wsCharReplaceRow" style="display:none"'), "the replace switch is not drawn hidden");
+  assert.ok(dialog.includes("if(charRepRow) reveal(charRepRow,testCopyCharacterReplaceable(testCopyCharacter(chars,charSel.value)));")
+    && dialog.includes("if(chars.length&&charRepRow) reveal(charRepRow,testCopyCharacterReplaceable(testCopyCharacter(chars,charSel.value)));"),
+    "the replace switch shows or hides without reveal");
+  assert.ok(dialog.includes("if(charNote) revealText(charNote,testCopyCharacterNote(chars,charSel.value,replacing()));"), "the note changes its words without a fade");
+  assert.ok(!/charRepRow\.style\.display/.test(dialog), "the replace switch writes style.display by hand");
+  assert.ok(RECORD.includes("`paintCharNote` in `addServerProfile` (1.3.4, issue 36-5)"), "docs/motion-sweep.md does not record the replace switch");
 });
 
 console.log(failures.length === 0

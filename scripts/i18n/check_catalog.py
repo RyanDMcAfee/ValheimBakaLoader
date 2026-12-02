@@ -449,6 +449,12 @@ def table_english_drift(keys, app_path, findings):
 # and this list is what tells the orphan rule the sentence is kept on purpose. Keep it
 # short; an id goes on it only when no reworded sentence under the same id could be true.
 RETIRED_IDS = {
+    # 1.3.4 (issue 36-5): a test copy's character can replace BakaLoader's own earlier copy, after
+    # a backup. The one refusal for a copy already there said BakaLoader never writes over a
+    # character, which is no longer true of its own copy, and it told the host to pick a copy
+    # that may not be one. It is two sentences now: the replace switch off, and a file that is
+    # not BakaLoader's copy at all.
+    "realm.test.character.exists": "1.3.4",
     # 1.3.0 (issue 27): the Gale dialog is two sections with one button that does everything
     # ticked. The mods table's columns are the mod, its state and its versions, so the profile
     # and server columns and the "not installed" mark name nothing; Apply configs is gone into

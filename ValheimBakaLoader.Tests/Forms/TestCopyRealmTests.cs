@@ -442,6 +442,68 @@ namespace ValheimBakaLoader.Tests.Forms
             Assert.Equal(written, File.ReadAllBytes(Path.Combine(local, "ragnar_bakat.fch")));
         }
 
+        /// <summary>
+        /// 1.3.4, issue 36-5, through the bridge: the list says which earlier copy is ours and where
+        /// its backup would go, characters.gameRunning answers for the dialog, and only a literal
+        /// replace:true writes over, after a backup. A test that names no backups folder gets none,
+        /// so a replace here can never write into the data folder of the PC the tests run on.
+        /// </summary>
+        [Fact]
+        public async Task The_character_step_replaces_its_own_copy_after_a_backup_and_only_when_told_to()
+        {
+            var local = Path.Combine(Characters, "characters_local");
+            Directory.CreateDirectory(local);
+            File.WriteAllBytes(Path.Combine(local, "ragnar.fch"), CharacterFileTests.GameLayout.Build("Ragnar").File);
+            await Call("characters.copy", new { folder = "characters_local", file = "ragnar.fch" });
+            var target = Path.Combine(local, "ragnar_bakat.fch");
+            var old = File.ReadAllBytes(target);
+            File.WriteAllBytes(Path.Combine(local, "ragnar.fch"), CharacterFileTests.GameLayout.Build("Ragnar", worlds: 3).File);
+            Window.CharacterGameRunningOverride = () => false;
+
+            var noBackup = await Assert.ThrowsAsync<HostFacingException>(() =>
+                Call("characters.copy", new { folder = "characters_local", file = "ragnar.fch", replace = true }));
+            Assert.Equal("characters.copy.backupFailed", noBackup.MessageId);
+            Assert.Equal(old, File.ReadAllBytes(target));
+
+            var backups = Path.Combine(Root, "data", "backups", "characters");
+            Window.CharacterBackupRootOverride = backups;
+            var list = JArray.Parse(JsonConvert.SerializeObject(await Call("characters.list", new { })));
+            var row = list.Single(r => r.Value<string>("file") == "ragnar.fch");
+            Assert.True(row.Value<bool>("copyExists"));
+            Assert.True(row.Value<bool>("copyOurs"));
+            Assert.Equal(backups, row.Value<string>("backupDir"));
+            Assert.Null(list.Single(r => r.Value<string>("file") == "ragnar_bakat.fch").Value<string>("backupDir"));
+
+            Window.CharacterGameRunningOverride = () => true;
+            Assert.True(JObject.Parse(JsonConvert.SerializeObject(await Call("characters.gameRunning", new { }))).Value<bool>("running"));
+            var running = await Assert.ThrowsAsync<HostFacingException>(() =>
+                Call("characters.copy", new { folder = "characters_local", file = "ragnar.fch", replace = true }));
+            Assert.Equal("characters.copy.gameRunning", running.MessageId);
+            Window.CharacterGameRunningOverride = () => false;
+            Assert.False(JObject.Parse(JsonConvert.SerializeObject(await Call("characters.gameRunning", new { }))).Value<bool>("running"));
+
+            // Anything but a literal true is today's refusal.
+            foreach (var loose in new object[] { "true", 1, false })
+            {
+                var refusal = await Assert.ThrowsAsync<HostFacingException>(() =>
+                    Call("characters.copy", new { folder = "characters_local", file = "ragnar.fch", replace = loose }));
+                Assert.Equal("characters.copy.exists", refusal.MessageId);
+            }
+            Assert.Equal(old, File.ReadAllBytes(target));
+            Assert.False(Directory.Exists(backups));
+
+            var copied = JObject.Parse(JsonConvert.SerializeObject(
+                await Call("characters.copy", new { folder = "characters_local", file = "ragnar.fch", replace = true })));
+            Assert.True(copied.Value<bool>("replaced"));
+            Assert.Equal("Ragnar_bakaT", copied.Value<string>("name"));
+            var backup = copied.Value<string>("backup");
+            Assert.StartsWith(backups + Path.DirectorySeparatorChar, backup);
+            Assert.Equal(old, File.ReadAllBytes(backup));
+            Assert.True(CharacterFile.TryRead(File.ReadAllBytes(target), out var info, out _));
+            Assert.Equal("Ragnar_bakaT", info.Name);
+            Assert.NotEqual(old, File.ReadAllBytes(target));
+        }
+
         // ------------------------------------------------------------------ the harness
 
         private IServerPreferencesProvider ServerPrefs()
