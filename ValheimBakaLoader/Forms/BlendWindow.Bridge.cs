@@ -6007,6 +6007,13 @@ namespace ValheimBakaLoader.Forms
                     Apply("EnablePasswordValidation", v => prefs.EnablePasswordValidation = v.Value<bool>());
                     Apply("DarkMode", v => prefs.DarkMode = v.Value<bool>());
                     Apply("PlainTerminology", v => prefs.PlainTerminology = v.Value<bool>());
+                    // Reduce motion. Only a real true or false moves it: the App tab posts every
+                    // switch on it together, so a save that carries something else here is a
+                    // bug on the page, and it must not throw away the rest of the save.
+                    Apply("ReduceMotion", v =>
+                    {
+                        if (v.Type == JTokenType.Boolean) prefs.ReduceMotion = v.Value<bool>();
+                    });
                     // Which sections stand open. The page sends every section each time, so
                     // the whole answer is taken as sent; a value that is not true or false
                     // is dropped rather than guessed at.
@@ -12006,6 +12013,7 @@ namespace ValheimBakaLoader.Forms
                 prefs.ForceIPv4,
                 prefs.DarkMode,
                 prefs.PlainTerminology,
+                prefs.ReduceMotion,
                 prefs.SetupCompleted,
                 prefs.UiSections,
                 prefs.DiscordWebhookUrl,

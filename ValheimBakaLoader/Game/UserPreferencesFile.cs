@@ -52,6 +52,8 @@ namespace ValheimBakaLoader.Game
         [JsonProperty("forceIPv4")] public bool? ForceIPv4 { get; set; }
         [JsonProperty("darkMode")] public bool? DarkMode { get; set; }
         [JsonProperty("plainTerminology")] public bool? PlainTerminology { get; set; }
+        // Holds the window still; see UserPreferences.ReduceMotion. Absent in a 1.3.3 file.
+        [JsonProperty("reduceMotion")] public bool? ReduceMotion { get; set; }
         [JsonProperty("setupCompleted")] public bool? SetupCompleted { get; set; }
 
         // -- Language --

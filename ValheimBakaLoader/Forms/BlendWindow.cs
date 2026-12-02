@@ -955,6 +955,10 @@ namespace ValheimBakaLoader.Forms
             // is coming before the document exists, so it can hold the paint back.
             await AnnounceLanguageToPageAsync(core);
 
+            // And whether the window is held still, so a host who saved Reduce motion on never
+            // sees the fire move or a rune glow before the page has read its preferences.
+            await AnnounceMotionToPageAsync(core);
+
             await ClearCacheOnceForThisVersionAsync(core);
 
             // And the size it is read at, before the first frame rather than after it. Setting
@@ -1050,6 +1054,40 @@ namespace ValheimBakaLoader.Forms
                 // Say nothing and the page paints straight away, in English, and switches a
                 // moment later exactly as it used to. Never worth failing a launch over.
                 Logger.Warning(ex, "Could not hand the interface its language");
+            }
+        }
+
+        /// <summary>
+        /// The script that tells the page, before any of its own runs, that the window is held
+        /// still (issue 37), or null when Reduce motion is off and there is nothing to say.
+        /// <para>
+        /// It is a hint for the first frame only. A script registered this way runs again on
+        /// every reload for the life of the WebView, so after the switch is moved it can be
+        /// stale; the page's own read of userprefs.json replaces it both ways, which is why
+        /// only "still" is ever said and silence means "ask the preferences".
+        /// </para>
+        /// </summary>
+        internal static string MotionHintScript(bool reduceMotion)
+            => reduceMotion ? "window.BAKA_STILL=true;" : null;
+
+        /// <summary>
+        /// Hands the page the Reduce motion switch before any of its own script runs, so the
+        /// fire queues no frame and the endless animations never start on a window saved still.
+        /// </summary>
+        private async Task AnnounceMotionToPageAsync(CoreWebView2 core)
+        {
+            try
+            {
+                var script = MotionHintScript(UserPrefsProvider.LoadPreferences()?.ReduceMotion == true);
+                if (script == null) return;
+
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(script);
+            }
+            catch (Exception ex)
+            {
+                // Say nothing and the window moves for the moment it takes the page to read the
+                // preferences, then goes still. Never worth failing a launch over.
+                Logger.Warning(ex, "Could not hand the interface the Reduce motion switch");
             }
         }
 

@@ -209,6 +209,49 @@ test("the note is read on every line and redrawn on none of them", () => {
     "the empty state is being torn out and rebuilt once per log line");
 });
 
+/* ------------------------- rule 4b: the read per line stops at the first shown line (1.3.4) */
+/* Issue 37 asked what grows while a server runs. This did: every line that landed read every
+   held line, up to twelve hundred, before deciding the console was not empty. Newest first, the
+   first line shown is nearly always the top one, so the walk stops there. */
+test("with twelve hundred lines held and the newest shown, a line reads a handful of nodes", () => {
+  const h = harness();
+  for (let i = 0; i < 1200; i++) h.line("info");
+  const real = h.term.children;
+  let reads = 0;
+  h.term.children = new Proxy(real, {
+    get(target, key) {
+      if (typeof key === "string" && /^\d+$/.test(key)) reads++;
+      return target[key];
+    },
+  });
+  vm.runInContext("renderTermEmpty()", h);
+  h.term.children = real;
+  console.log("         one call read " + reads + " of " + real.length + " lines");
+  assert.ok(reads <= 3, "one call read " + reads + " nodes with the newest line shown");
+  assert.strictEqual(h.term.querySelector(".empty-state"), null);
+});
+
+test("the early stop still walks past hidden lines to an older shown one", () => {
+  const h = harness();
+  h.line("err");
+  h.filter = "err";
+  vm.runInContext("applyTermVis()", h);
+  for (let i = 0; i < 40; i++) h.line("info");
+  assert.strictEqual(h.term.children[0].style.display, "none", "the newest line should be hidden by the pill");
+  assert.strictEqual(h.term.querySelector(".empty-state"), null,
+    "an older line the pill shows was missed, and the console says nothing matches");
+});
+
+test("the cold note is drawn once and not again per call", () => {
+  const h = harness();
+  vm.runInContext("renderTermEmpty()", h);
+  const once = h.wiredCount();
+  for (let i = 0; i < 5; i++) vm.runInContext("renderTermEmpty()", h);
+  assert.strictEqual(h.noteKind(), "cold");
+  assert.strictEqual(h.wiredCount(), once, "the cold note was redrawn on a call that changed nothing");
+  assert.strictEqual(h.term.children.filter(c => c.cls === "empty-state").length, 1);
+});
+
 /* --------------------------------------- rule 5: the append road repaints, in the source */
 test("termAppend asks renderTermEmpty rather than assuming", () => {
   const body = fn("function termAppend(d){");

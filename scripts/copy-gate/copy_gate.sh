@@ -1302,5 +1302,40 @@ else
   else printf '%s\n' "$out" | sed 's/^/  /'; fail=1; fi
 fi
 
+echo "== 81. issue 37: Reduce motion, one policy for the switch and the Windows setting =="
+# 1.3.4. A host watching BakaLoader over a remote desktop keeps it in front and visible, so no
+# automatic park ever fired for them and the fire and the glowing letters went on crossing the
+# link. The switch and the Windows animation setting are one policy now: html.still stops every
+# endless animation and the log line slide, and the fire holds one frame. The quiet ways it goes
+# wrong are a new endless animation with no html.still twin, a frame queued on a window saved
+# still, two loops after a double click, a still fire wiped by a resize, the Windows setting read
+# only at launch, and another App switch writing reduceMotion off. The selftest drives the real
+# flame and MOTION blocks of app.js against a fake canvas and enumerates app.css.
+MOTION_SELFTEST="$UI_DIR/reduce_motion_selftest.js"
+if [ -f "$MOTION_SELFTEST" ]; then
+  if out=$(node "$MOTION_SELFTEST"); then printf '%s\n' "$out" | tail -1 | sed 's/^/  /'
+  else printf '%s\n' "$out" | sed 's/^/  /'; fail=1; fi
+else
+  echo "  the reduce motion selftest is missing: $MOTION_SELFTEST"; fail=1
+fi
+
+echo "== 82. issue 37 in a real browser: a still fire stays drawn, and the Reduce motion row fits =="
+# Reads the fire's pixels on a window saved still, through a resize, a maximize and a Text size
+# change (a wiped canvas is the control), flips the Windows setting while the page is open, checks
+# that Start minimized posts reduceMotion as it stands, and measures the row at 1024x680 in English
+# and in the pseudo catalog. Same readiness question as 40; on a box where it prints NOT RUN, run
+# it by hand before a release with the other browser probes.
+MOTION_PROBE="$UI_DIR/reduce_motion_probe.js"
+if [ ! -f "$MOTION_PROBE" ]; then
+  echo "  the reduce motion probe is missing: $MOTION_PROBE"; fail=1
+elif ! command -v node >/dev/null 2>&1; then
+  echo "  NOT RUN: there is no node on this box, so nothing read the page in a browser."
+elif ! ready=$(node "$SWITCH_PROBE" --check); then
+  printf '%s\n' "  NOT RUN: ${ready#switch names probe: }"
+else
+  if out=$(node "$MOTION_PROBE"); then printf '%s\n' "$out" | tail -1 | sed 's/^/  /'
+  else printf '%s\n' "$out" | sed 's/^/  /'; fail=1; fi
+fi
+
 [ $fail -eq 0 ] && echo "GATE: PASS" || echo "GATE: FAIL"
 exit $fail

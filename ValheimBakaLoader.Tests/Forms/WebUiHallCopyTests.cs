@@ -423,6 +423,8 @@ namespace ValheimBakaLoader.Tests.Forms
                 "app.sec.window",
                 "hearth.upkeep.start_windows",
                 "hearth.upkeep.start_minimized", "hearth.upkeep.start_minimized.note",
+                // Reduce motion (1.3.4, issue 37), under Start minimized in This computer.
+                "app.motion.label", "app.motion.note",
                 "hearth.upkeep.share_stats", "hearth.upkeep.share_stats.note",
                 "hearth.upkeep.norse_names", "hearth.upkeep.norse_names.title",
                 "hearth.upkeep.norse_names.note",

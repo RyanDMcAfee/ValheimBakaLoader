@@ -115,6 +115,14 @@ namespace ValheimBakaLoader.Game
         // Swaps the Norse-lore UI terminology for plain English (off by default).
         public bool PlainTerminology { get; set; }
 
+        // Holds the window still: the Dashboard fire on one frame, the glowing letters, the
+        // cursor and the log line slide stopped (issue 37). Off by default. Over a remote desktop
+        // every moving pixel has to cross the link, and the automatic parks (window behind
+        // another, minimized, Windows animation effects off) never fire for a host watching
+        // the window through one. The page reads it at boot and also takes it as a first frame
+        // hint, see BlendWindow.AnnounceMotionToPageAsync.
+        public bool ReduceMotion { get; set; }
+
         // The language the interface is shown in: "en", or the code of an installed pack
         // ("ru", "ja", "zh-Hans", "zh-Hant"). English ships inside the app, so the default
         // needs nothing on disk. A saved code whose pack is missing is left exactly as it is:
@@ -255,6 +263,8 @@ namespace ValheimBakaLoader.Game
                 ForceIPv4 = file.ForceIPv4 ?? defaults.ForceIPv4,
                 DarkMode = file.DarkMode ?? defaults.DarkMode,
                 PlainTerminology = file.PlainTerminology ?? defaults.PlainTerminology,
+                // A file from 1.3.3 or earlier has no reduceMotion key and reads as off.
+                ReduceMotion = file.ReduceMotion ?? defaults.ReduceMotion,
                 Language = file.Language ?? defaults.Language,
                 PlayerMessageLanguage = file.PlayerMessageLanguage ?? defaults.PlayerMessageLanguage,
                 // Carried across as it was written, the same as the two language codes beside
@@ -336,6 +346,7 @@ namespace ValheimBakaLoader.Game
             ForceIPv4 = ForceIPv4,
             DarkMode = DarkMode,
             PlainTerminology = PlainTerminology,
+            ReduceMotion = ReduceMotion,
             Language = Language,
             PlayerMessageLanguage = PlayerMessageLanguage,
             TextSize = TextSize,

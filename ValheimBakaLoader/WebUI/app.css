@@ -2845,3 +2845,25 @@ body.idle .subitem.sel .ring::after,
 body.idle .caret,
 body.idle #saveCfgBtn.pulse,
 body.idle .holdbar .hbprog.indet i,body.idle .modprog .hbprog.indet i{animation-play-state:paused}
+
+/* ---------- STILL: the Reduce motion switch, or Windows' animation effects off ----------
+   One policy with two sources (issue 37). app.js puts html.still on while either one asks for
+   it (applyMotion), and everything that never stops on its own stops here: the same list as
+   IDLE above, plus the slide every log line comes in with. Over a remote desktop each of these
+   is a patch of screen that changes forever, and the link has to carry every frame of it. The
+   fire is held on one frame by app.js. Where the motion says something, a still stand in says
+   it instead: Save Config keeps an outline, and a bar that cannot measure yet is drawn full
+   and faint, the same as under the Windows setting. */
+html.still .side-foot .foot-ver.upd .mc,
+html.still .mead .mc,html.still .lchip.on .mc,
+html.still .upkeep-head .r,
+html.still .updpill.ember .mc,
+html.still .formsec.collapsible .r,
+html.still .microlabel .r.glowr,
+html.still .sectchev,
+html.still .subitem.sel .ring::after,
+html.still .caret,
+html.still .term .ln{animation:none}
+html.still #saveCfgBtn.pulse{animation:none;outline:2px solid var(--ember-hi);outline-offset:2px}
+html.still .lm-bar.indeterminate .lm-fill,
+html.still .holdbar .hbprog.indet i,html.still .modprog .hbprog.indet i{animation:none;width:100%;opacity:.45;margin-left:0}

@@ -55,6 +55,15 @@
   a host looking at an empty window, because the timeout is armed here, before anything
   that could fail has been asked for.
 -->
+<!--
+  THE FIRST FRAME'S MOTION. A host who saved Reduce motion on gets window.BAKA_STILL from the
+  host side, the same road as BAKA_LANG, so the endless animations are stopped before the first
+  frame paints rather than once app.js has read the preferences. app.js reads the same hint for
+  the fire, and its read of userprefs.json decides from then on.
+-->
+<script>
+if (window.BAKA_STILL === true) document.documentElement.classList.add("still");
+</script>
 <script>
 (function(){
   var code = window.BAKA_LANG;
@@ -952,6 +961,11 @@
                 <div class="subval" id="startWinNoteAlso" style="display:none;margin:2px 0 4px"></div>
                 <div class="togglerow"><span class="tl" data-i18n="hearth.upkeep.start_minimized">Start minimized</span><span class="toggle" id="tStartMin" data-t></span></div>
                 <div class="subval" style="margin:2px 0 4px" data-i18n="hearth.upkeep.start_minimized.note">The window opens minimized to the taskbar. BakaLoader has no tray icon, so it waits there rather than in the notification area.</div>
+                <!-- Reduce motion (issue 37). Saved as reduceMotion in userprefs.json, like the two
+                     rows above, and the same policy as Windows' own animation setting: either one
+                     puts html.still on, which app.css and the fire both read (applyMotion). -->
+                <div class="togglerow" id="rowReduceMotion"><span class="tl" data-i18n="app.motion.label">Reduce motion</span><span class="toggle" id="tReduceMotion" data-t></span></div>
+                <div class="subval" style="margin:2px 0 4px" data-i18n="app.motion.note">Holds the fire on the Dashboard on one still frame and stops the glowing letters, the blinking cursor and the log lines sliding in. Turn it on when you run BakaLoader over a remote desktop connection, where every moving pixel has to cross the link.</div>
                 <div class="togglerow"><span class="tl" data-i18n="hearth.upkeep.share_stats">Share anonymous usage stats</span><span class="toggle" id="tShareStats" data-t></span></div>
                 <!-- What this switch actually does, spelled out because it is the one privacy
                      control on the card and it was the only row here with no paragraph under

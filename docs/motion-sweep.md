@@ -6,6 +6,14 @@ layout shifts (rolls down) or fades in; a part that hides rolls up or fades out;
 pushes moves with it. 0.2 s, ease-out. Under prefers-reduced-motion a plain 0.2 s fade, no
 movement.
 
+Since 1.3.4 (issue 37) "reduced motion" here means either one of two things: the Windows
+animation setting, or the Reduce motion switch in Settings > App (`reduceMotion` in userprefs.json).
+`revealReduced()` answers for both, so every roll reveal() makes is a plain fade under the switch
+too (the stylesheet's own entrances, a dialog, a menu, a hall, still follow the Windows setting
+only), and `applyMotion()` puts `html.still` on, which stops every endless animation in app.css, the log
+line slide and the Dashboard fire (`scripts/ui/reduce_motion_selftest.js`, copy gate 81). It adds
+no show or hide of its own.
+
 1.2.17 added the one helper for this, `reveal(el, show, opts)` (the REVEAL block at the top of
 `ValheimBakaLoader/WebUI/app.js`), and used it on the Discord screen. This is the record of the
 sweep that put it under the rest of the app. Line numbers are those of `app.js` at the commit

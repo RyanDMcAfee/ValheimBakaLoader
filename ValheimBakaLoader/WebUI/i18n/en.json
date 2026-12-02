@@ -2,7 +2,7 @@
   "_meta": {
     "language": "en",
     "appVersion": "1.3.3",
-    "catalog": 21
+    "catalog": 22
   },
   "keys": {
     "pal.cmd.restart_server": { "lore": "Restart server" },
@@ -322,6 +322,8 @@
     "world.tab.server": { "lore": "Server" },
     "world.tab.app": { "lore": "App" },
     "app.sec.window": { "lore": "This computer" },
+    "app.motion.label": { "lore": "Reduce motion" },
+    "app.motion.note": { "lore": "Holds the fire on the Dashboard on one still frame and stops the glowing letters, the blinking cursor and the log lines sliding in. Turn it on when you run BakaLoader over a remote desktop connection, where every moving pixel has to cross the link." },
     "app.sec.language": { "lore": "Language" },
     "app.language.label": { "lore": "Interface language" },
     "app.language.help": { "lore": "The globe in the title bar opens the same list, and it is the one that offers a download for a language that is not here yet." },

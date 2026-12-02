@@ -51,7 +51,15 @@ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
    {now:true} sets the box with no roll, for the half of a tab swap that has to leave before
    the other half can take its place. Answers whether the box ends shown. Block boxes only: an
    inline box has no height to roll. */
+/* The Reduce motion switch in Settings > App (issue 37). It and the Windows animation setting
+   are one policy: either one holds the window still, and revealReduced() is the one answer
+   the rolls, the smooth scrolls and the fire all ask. The host hands the saved switch over as
+   BAKA_STILL before the document exists, so a window saved still never draws a moving frame;
+   initUpkeep's read of userprefs.json replaces that hint once it arrives, and the switch
+   replaces it after that. A var, because goPage() runs while this file is still being read. */
+var MOTION_STILL=(()=>{ try{ return window.BAKA_STILL===true; }catch(_){ return false; } })();
 function revealReduced(){
+  if(MOTION_STILL) return true;
   try{ return !!(window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches); }catch(_){ return false; }
 }
 function revealShown(el){
@@ -3868,7 +3876,8 @@ $("#srvStrip").addEventListener("contextmenu",e=>{
    fire is the same shape at 100% and at 150% Windows scaling and never renders
    soft. The loop runs only while the Dashboard is the visible hall, the window is
    not hidden and it is the window in front (window.active), and it paints at most
-   thirty frames a second; prefers-reduced-motion gets one still frame and no loop. Every
+   thirty frames a second; a still window (the Reduce motion switch or the Windows setting,
+   see applyMotion) gets one still frame and no loop. Every
    entry point is a no-op if the canvas is not in the document. */
 /* var, not const: goPage() runs once while this file is still being evaluated, and a
    const would still be in its temporal dead zone when it calls flameTick(). */
@@ -3917,8 +3926,14 @@ function flameResize(){
   if(r.width<1||r.height<1) return;
   const dpr=Math.min(3,Math.max(1,window.devicePixelRatio||1));
   const w=Math.max(1,Math.round(r.width*dpr)), h=Math.max(1,Math.round(r.height*dpr));
-  if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;}
+  const changed=cv.width!==w||cv.height!==h;
+  if(changed){cv.width=w;cv.height=h;}
   ctx.setTransform(cv.width/FLAME_VW,0,0,cv.height/FLAME_VH,0,0);
+  /* Setting the backing size wipes the canvas. A burning fire paints again on its next frame,
+     but a still one has no next frame, so it went blank on a resize, a maximize or a Text size
+     change and stayed blank until the server changed state. One frame, queued by nobody:
+     flameShouldRun() is false while the fire is still. */
+  if(changed&&FLAME.reduced) flameFrame();
 }
 /* One step of the simulation: spawn, move, age, and drop what burned out. Split from
    the painting so a drawn frame can stand for more than one step. */
@@ -4013,7 +4028,7 @@ function flameSetState(state){
   for(let i=0;i<40;i++) flameSpawn();
   if(FLAME.reduced) flameStill(); else flameTick();
 }
-/* prefers-reduced-motion: one settled frame, no loop. */
+/* A still window: one settled frame, no loop. */
 function flameStill(){
   if(!FLAME.ctx) return;
   flameResize();
@@ -4035,7 +4050,9 @@ function flameInit(){
   try{ ctx=cv.getContext("2d"); }catch(_){ return; }
   if(!ctx) return;
   FLAME.cv=cv; FLAME.ctx=ctx; FLAME_READY=true;
-  try{ FLAME.reduced=!!(window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches); }catch(_){}
+  /* The switch's first frame hint or the Windows setting: a window saved still queues no frame
+     between here and initUpkeep's read. */
+  FLAME.reduced=revealReduced();
   flameResize();
   for(let i=0;i<40;i++) flameSpawn();
   if(typeof ResizeObserver!=="undefined"){
@@ -4050,6 +4067,42 @@ function flameInit(){
   if(FLAME.reduced) flameStill(); else flameTick();
 }
 flameInit();
+/* MOTION-BEGIN
+   The one place the motion policy is applied (issue 37). html.still is what app.css stops the
+   endless animations and the log line slide by, and the fire goes still or burns from the same
+   answer. Going still cancels the frame already asked for and paints one settled frame; going
+   back starts the loop through flameTick, which only starts one when none is queued, so a fast
+   double click never leaves two loops running. Asked again whenever the Windows setting
+   changes, so turning animation effects off or on while the window is open works without a
+   restart. Before the fire is ready (no canvas) only the class moves. */
+function applyMotion(){
+  const still=revealReduced();
+  document.documentElement.classList.toggle("still",still);
+  if(!FLAME_READY||!FLAME.ctx) return;
+  const was=FLAME.reduced;
+  FLAME.reduced=still;
+  if(still){
+    if(FLAME.raf){ cancelAnimationFrame(FLAME.raf); FLAME.raf=0; }
+    FLAME.last=0;
+    if(!was) flameStill();
+  }else flameTick();
+}
+/* The switch moved, here or in the preview: it and the Windows setting are then asked again. */
+function setReduceMotion(on){
+  MOTION_STILL=!!on;
+  applyMotion();
+}
+(function(){
+  try{
+    const mq=window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)");
+    if(!mq) return;
+    /* addListener is the older spelling, for an engine that has no addEventListener here. */
+    if(mq.addEventListener) mq.addEventListener("change",applyMotion);
+    else if(mq.addListener) mq.addListener(applyMotion);
+  }catch(_){}
+})();
+applyMotion();
+/* MOTION-END */
 
 /* ---------- HEARTH: uptime + douse ---------- */
 let running=true, upMin=272; // 4h 32m (mock only)
@@ -10482,12 +10535,21 @@ function renderTermStream(){
    pixels of black with no text in it: the old rule asked whether any line EXISTS, and they
    all did, they were just hidden. Now it asks what is VISIBLE, and a narrowed console says
    so and hands back the button that widens it again. */
+/* It runs on every line that lands, so it stops at the first line it finds shown (issue 37).
+   Newest first, that is nearly always the top child, where reading every held line cost up to
+   twelve hundred reads a line. Every line and divider carries its kind in data-k and the empty
+   state does not; the empty state is drawn as the last child, under every line, and is found
+   there rather than by a search through all of them. */
 function renderTermEmpty(){
   if(!term) return;
-  const lines=term.querySelectorAll(".ln");
+  const kids=term.children;
   let visible=false;
-  lines.forEach(l=>{ if(l.style.display!=="none") visible=true; });
-  const es=term.querySelector(".empty-state");
+  for(let i=0;i<kids.length;i++){
+    const c=kids[i];
+    if(c.dataset&&c.dataset.k&&c.style.display!=="none"){ visible=true; break; }
+  }
+  const last=kids.length?kids[kids.length-1]:null;
+  const es=last&&last.dataset&&last.dataset.emptyKind?last:null;
   if(visible){ if(es) es.remove(); return; }
 
   const kind=(termQ||filter!=="all")?"narrowed":"cold";
@@ -11326,6 +11388,11 @@ async function initUpkeep(){
        back into this hall re-read them. */
     UPKEEP_PAINTED=true;
     setT("tStartMin",up.StartMinimized);
+    /* Reduce motion. The saved answer replaces the host's first frame hint here, both ways: a
+       hint left over from before a reload cannot hold a window still that is no longer saved
+       still, and a 1.3.3 file with no key reads off. */
+    setT("tReduceMotion",!!up.ReduceMotion);
+    setReduceMotion(!!up.ReduceMotion);
     setT("tShareStats",up.ShareAnonymousStats);
     /* Lives on the World hall beside the password box, but it is a user setting and it
        rides in on the same document, so it is read here with the rest of them. */
@@ -11357,6 +11424,9 @@ async function initUpkeep(){
     renderWaystone();
     loaded=true;
   }
+  /* With the read failed the window keeps the host's hint, so the switch says what the window
+     is doing rather than what the markup shipped with. */
+  if(!loaded) setT("tReduceMotion",MOTION_STILL);
   /* the generic [data-t] handler already flipped .on before these fire, so just persist */
   /* The loader switch is the one setting on this card that is not simply on or off. Until
      the host has answered, the preference behind it says yes on nobody's behalf and the
@@ -11366,7 +11436,7 @@ async function initUpkeep(){
      there. Moving it by hand counts as answering, which the host side records as well. */
   const bepSaved=()=>BEP_ANSWERED
     ?{BepInExMaintained:swOn("tBepMaint"),BepInExMaintenanceAsked:true}:{};
-  const save=()=>loaded&&rpc("userprefs.save",{prefs:Object.assign({CheckForUpdates:swOn("tCheckUpd"),AutoUpdateBakaLoader:swOn("tAutoUpdApp"),AutoUpdateMods:swOn("tAutoUpdMods"),UseHexiumSource:swOn("tUseHexium"),BypassSystemProxy:swOn("tNoProxy"),ForceIPv4:swOn("tIPv4"),DetailedLog:detailedLogSaved(),StartWithWindows:swOn("tStartWin"),StartMinimized:swOn("tStartMin"),ShareAnonymousStats:swOn("tShareStats"),PlainTerminology:!swOn("tPlainTerms")},bepSaved())}).then(renderStartWinNote);
+  const save=()=>loaded&&rpc("userprefs.save",{prefs:Object.assign({CheckForUpdates:swOn("tCheckUpd"),AutoUpdateBakaLoader:swOn("tAutoUpdApp"),AutoUpdateMods:swOn("tAutoUpdMods"),UseHexiumSource:swOn("tUseHexium"),BypassSystemProxy:swOn("tNoProxy"),ForceIPv4:swOn("tIPv4"),DetailedLog:detailedLogSaved(),StartWithWindows:swOn("tStartWin"),StartMinimized:swOn("tStartMin"),ReduceMotion:swOn("tReduceMotion"),ShareAnonymousStats:swOn("tShareStats"),PlainTerminology:!swOn("tPlainTerms")},bepSaved())}).then(renderStartWinNote);
   $("#tCheckUpd").addEventListener("click",()=>{
     save();
     /* the standing update row says whether it installs itself, and with checking off it
@@ -11426,6 +11496,9 @@ async function initUpkeep(){
   $("#btnNetTest")?.addEventListener("click",runConnectionTest);
   $("#tStartWin").addEventListener("click",save);
   $("#tStartMin").addEventListener("click",save);
+  /* The window goes still or moves again at the click, saved or not: with the read failed the
+     save writes nothing, and the switch still does what it says for this session. */
+  $("#tReduceMotion").addEventListener("click",()=>{setReduceMotion(swOn("tReduceMotion"));save();});
   $("#tShareStats").addEventListener("click",save);
   $("#tPlainTerms").addEventListener("click",()=>{PLAIN=!swOn("tPlainTerms");save();applyTerms();});
   /* Text size. Its own save rather than the card's, because the host side moves the window's
@@ -19470,6 +19543,9 @@ if(!Native.available){
   /* the terminology switch is wired in initUpkeep, which is native-only; wire it here
      too so the browser preview can be walked in both states */
   $("#tPlainTerms").addEventListener("click",()=>{PLAIN=!swOn("tPlainTerms");applyTerms();});
+  /* Reduce motion is wired in initUpkeep as well; the preview's switch holds the window still
+     the same way, it just has nowhere to save to. */
+  $("#tReduceMotion")?.addEventListener("click",()=>setReduceMotion(swOn("tReduceMotion")));
   /* the second-site switch is wired in initUpkeep too, which is native-only; it goes
      through the same one function, so the preview shows the labels the app shows */
   $("#tUseHexium")?.addEventListener("click",()=>setHexiumSource(swOn("tUseHexium")));
