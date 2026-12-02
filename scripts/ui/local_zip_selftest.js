@@ -131,6 +131,8 @@ function page(opts) {
     between("function galeModUrl(", "\n/* The Mods hall's own sentence"),
     between("/* CFGITEM-BEGIN", "/* CFGITEM-END */"),
     between("/* MODROW-BEGIN", "/* MODROW-END */"),
+    /* 1.3.4, issue 36-2: a greyed switch says the server is still stopping while it stops. */
+    between("function runStateTip(", "\n/* RUNSTATE-END */"),
     between("/* MODMENU-BEGIN", "\n/* What one check's answer does to the row"),
     between("/* LOCALZIP-BEGIN", "/* LOCALZIP-END */"),
   ].join("\n").replace(/^const /gm, "var ").replace(/^let /gm, "var ");

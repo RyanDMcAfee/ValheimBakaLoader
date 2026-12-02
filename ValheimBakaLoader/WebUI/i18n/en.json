@@ -578,6 +578,7 @@
     "mods.menu.disable": { "lore": "Switch off" },
     "mods.menu.enable": { "lore": "Switch on" },
     "mods.menu.toggle.tip.running": { "lore": "Stop the server first: its files are loaded while it runs." },
+    "mods.menu.toggle.tip.stopping": { "lore": "Waiting for the server to finish stopping. Its files are loaded until it has." },
     "mods.menu.reinstall": { "lore": "Reinstall this version" },
     "mods.deps.pill.one": { "lore": "Needs {name}", "params": { "name": "text" } },
     "mods.deps.pill.many": { "lore": { "one": "Needs {count} mod", "other": "Needs {count} mods" }, "plural": "count" },

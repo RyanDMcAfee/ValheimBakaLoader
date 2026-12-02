@@ -223,6 +223,8 @@ function page(opts) {
     between("/* MODKIND-BEGIN", "/* MODKIND-END */"),
     between("/* MODROW-BEGIN", "/* MODROW-END */"),
     between("function modRealmUp(){", "\n/* right-click a mod row"),
+    /* 1.3.4, issue 36-2: a greyed switch says the server is still stopping while it stops. */
+    between("function runStateTip(", "\n/* RUNSTATE-END */"),
     between("const MOD_SWITCH_REASONS=[", "\n/* Switch a mod off (every .dll"),
     between("/* MODTICKS-BEGIN", "/* MODTICKS-END */"),
     "var __flags = () => ({ busy: MOD_BULK_BUSY, shift: MOD_TICK_SHIFT });",

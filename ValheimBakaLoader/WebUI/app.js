@@ -2722,7 +2722,7 @@ subWire();
 async function refreshServers(){
   if(!Native.available) return;
   const r=await Native.call("servers.list",{}).catch(()=>null);
-  if(Array.isArray(r)){S.servers=r;renderServerChips();}
+  if(Array.isArray(r)) setServers(r);
 }
 /* CHIPLOOK-BEGIN: how a realm's chip looks (issue 20). A host can put a rune in place of the
    first letter of the name, and a colour on it, chosen from fixed lists so every chip still
@@ -2875,7 +2875,7 @@ if(document.fonts&&document.fonts.ready) document.fonts.ready.then(fitServerStri
 /* Right-click a chip → per-realm actions. */
 function serverChipMenu(name,x,y){
   const s=(S.servers||[]).find(v=>String(v.name)===String(name)); if(!s) return;
-  const stopFirst=T("realm.menu.stop_first.tip");
+  const stopFirst=runStateTip(s.status,T("realm.menu.stop_first.tip"));
   const items=[
     {r:"ᛒ",label:T("realm.menu.switch"),fn:()=>switchServer(name),disabled:s.active,tip:T("realm.menu.switch.tip")},
     {r:"ᚱ",label:T("realm.menu.rename"),fn:()=>renameServer(name),disabled:s.running,tip:stopFirst},
@@ -2886,7 +2886,7 @@ function serverChipMenu(name,x,y){
     {r:"⌂",label:T("realm.menu.archive"),fn:()=>archiveServer(name),disabled:s.running,tip:stopFirst},
     {r:"ᛟ",label:T("realm.menu.delete"),fn:()=>deleteServerFlow(name),danger:true,disabled:s.running,tip:stopFirst},
   ];
-  ctxOpen(x,y,name,items,()=>serverChipMenu(name,x,y));
+  ctxOpen(x,y,name,items,()=>serverChipMenu(name,x,y),true);
 }
 /* Customize look: a rune (or the letter) and a colour (or none), saved on the realm's own
    profile through profiles.save like every other setting of it. The picks live beside the
@@ -4508,7 +4508,44 @@ function applyState(st){
   /* The World upkeep button needs a running server, so it follows every state change. */
   try{gateClearDropsBtn();}catch(_){}
   renderHearthNative();
+  /* And whatever is open that greys an action while the server is up: a real change only, so
+     the same status said twice redraws nothing. */
+  if(prev!==st.status){try{runStateChanged();}catch(_){}}
 }
+/* RUNSTATE-BEGIN: open surfaces follow the server state (1.3.4, issue 36-2).
+   Every menu, bar and dialog that greys an action while a server is up read the state once,
+   when it opened, and kept that answer. A host who stopped the server from the header found
+   Install still grey and reopened the dialog to get it back, which read as a lag of seconds.
+   This one hook runs on every real change of the realm's status (applyState) and of any
+   realm's run state (setServers, because a realm on a shared install holds this realm's
+   plugins too, and a chip's own menu greys by its realm). Each surface is set again in place:
+   an open dialog is never drawn again for this, so its ticks, typed text, focus and scroll stay
+   where the host left them. A surface that is not open costs nothing, and one that throws
+   cannot stop the rest. scripts/ui/run_state_follow_selftest.js drives this block. */
+function runStateChanged(){
+  try{renderModTickBar();}catch(_){}
+  try{if(CTX_STATE) redrawContextMenu();}catch(_){}
+  try{if(palOpen) updatePalGating();}catch(_){}
+  try{if(modalIsOpen()&&typeof MODAL_GATE==="function") MODAL_GATE();}catch(_){}
+  try{galeHeldRefresh();}catch(_){}
+}
+/* The realm list from the host side. A realm whose status moved is a run state change for the
+   open surfaces; the same list said again is not. */
+function setServers(list){
+  if(!Array.isArray(list)) return;
+  const key=s=>String(s&&s.name).toLowerCase();
+  const was=new Map((S.servers||[]).map(s=>[key(s),String(s.status||"")+"|"+!!s.running]));
+  S.servers=list;
+  renderServerChips();
+  const moved=list.some(s=>{const w=was.get(key(s)); return w===undefined?!!s.running:w!==String(s.status||"")+"|"+!!s.running;});
+  if(moved){try{runStateChanged();}catch(_){}}
+}
+/* The words on an action greyed by a server that is up: still stopping says so, rather than
+   telling the host to do what they have already done. */
+function runStateTip(status,otherwise){
+  return status==="Stopping"?T("mods.menu.toggle.tip.stopping"):otherwise;
+}
+/* RUNSTATE-END */
 douseBtn.addEventListener("click",e=>{e.stopPropagation();lifecycleToggle();});
 /* The Server card's update pill: the same action the condition bar and the palette run. */
 $("#hUpdPill")?.addEventListener("click",e=>{
@@ -7393,10 +7430,10 @@ function modRowItems(mod){
     items.push({r:"ᚨ",label:T("mods.menu.install_needs"),fn:()=>modDepsDialog(mod.ModName||mod.FullName,modNeeds(mod))});
   /* Off and on, by the files' names (.dll.old is what BepInEx skips), with nothing removed
      and no config touched. One entry, worded for the state the row is in. */
-  const up=modRealmUp();
+  const up=modRealmUp(), upTip=runStateTip(S.state&&S.state.status,T("mods.menu.toggle.tip.running"));
   items.push(mod.disabled
-    ?{r:"ᚱ",label:T("mods.menu.enable"),disabled:up,tip:T("mods.menu.toggle.tip.running"),fn:()=>setModEnabled(mod,true)}
-    :{r:"ᚱ",label:T("mods.menu.disable"),disabled:up,tip:T("mods.menu.toggle.tip.running"),fn:()=>setModEnabled(mod,false)});
+    ?{r:"ᚱ",label:T("mods.menu.enable"),disabled:up,tip:upTip,fn:()=>setModEnabled(mod,true)}
+    :{r:"ᚱ",label:T("mods.menu.disable"),disabled:up,tip:upTip,fn:()=>setModEnabled(mod,false)});
   items.push("hr");
   modConfigItems(mod,modConfigsCached(mod)).forEach(it=>items.push(it));
   items.push("hr");
@@ -7578,7 +7615,7 @@ function modRowMenu(e){
   e.preventDefault();
   const mod=modByKey(tr.dataset.key); if(!mod) return;
   const x=e.clientX,y=e.clientY;
-  const again=()=>ctxOpen(x,y,mod.FullName,modRowItems(mod),again);
+  const again=()=>ctxOpen(x,y,mod.FullName,modRowItems(mod),again,true);
   again();
   if(modConfigsCached(mod)!==undefined) return;
   modConfigsFor(mod).then(()=>{if(CTX_REDRAW===again) again();}).catch(()=>{});
@@ -7609,31 +7646,47 @@ async function removeModFlow(mod){
      comes back so the note can say which realm to stop rather than leaving the host to
      guess. When the host side could not be asked at all, the realm on screen is the only
      answer the page has, and it errs towards the refusal. */
-  const blockedBy=(guard&&guard!==FAIL)
-    ?(guard.blockedBy||null)
-    :((S.state&&S.state.status&&S.state.status!=="Stopped")?(S.profileName||""):null);
-  const running=!!blockedBy;
+  const fallback=()=>(S.state&&S.state.status&&S.state.status!=="Stopped")?(S.profileName||""):null;
+  /* Asked again whenever the server starts or stops while the dialog is open (1.3.4, issue
+     36-2), so it is a let the body, the button and the press all read when they run. */
+  let blockedBy=(guard&&guard!==FAIL)?(guard.blockedBy||null):fallback();
+  const running=()=>!!blockedBy;
+  const warnText=()=>!running()?"":blockedBy
+    ?T("mods.remove.running.warn.named",{name:blockedBy})
+    :T("mods.remove.running.warn");
+  /* The realm on screen leaving Stopped holds these plugins at once, so the button goes grey
+     before the host side has answered; only the host side can say they are free again, because
+     another realm on a shared install may still hold them. An answer to an earlier question
+     that lands after a newer one was asked is dropped. */
+  let guardSeq=0;
+  const onRunState=(m,refresh,live)=>{
+    const show=()=>{if(!live()) return; modalWarn(modalBg.querySelector(".mbody"),warnText()); refresh();};
+    if(!running()&&fallback()!==null){blockedBy=fallback(); show();}
+    const seq=++guardSeq;
+    Native.call("mods.removeGuard",{fullName:mod.FullName}).catch(()=>null).then(g=>{
+      if(seq!==guardSeq||!live()) return;
+      blockedBy=g?(g.blockedBy||null):fallback();
+      show();
+    });
+  };
   const body=()=>
     `<div class="mbody-note">${esc(T("mods.remove.backup.note"))}</div>`+
     (cfgs.length
       ?`<label class="mchk"><input type="checkbox" id="mIncCfg" checked> ${esc(T("mods.remove.configs.also",{count:cfgs.length}))}</label><div class="mono-list">${cfgs.map(f=>esc(String(f).split(/[\\/]/).pop())).join("<br>")}</div>`
       :`<div class="mbody-note">${esc(T("mods.remove.configs.none"))}</div>`)+
     depBlock()+
-    (running
-      ?`<div class="mwarn">⚠ ${esc(blockedBy
-          ?T("mods.remove.running.warn.named",{name:blockedBy})
-          :T("mods.remove.running.warn"))}</div>`:"");
+    (running()?`<div class="mwarn">⚠ ${esc(warnText())}</div>`:"");
   /* A server that is up ON THIS INSTALL is a refusal, not a warning: Windows holds the
      loaded plugin open and the folder comes half away. The confirm still opens, because the
      host asked a question and deserves the answer, but the button that would do it is off
      and the note above names the realm to stop. A realm that is up on a different install
      is not this removal's business and no longer blocks it. */
   confirmModal(()=>T("mods.remove.confirm.title",{name:mod.FullName}),body,()=>T("common.button.remove"),m=>{
-    if(running) return;
+    if(running()) return;
     const includeConfig=!!m.querySelector("#mIncCfg")?.checked;
     const alsoRemove=!!m.querySelector("#mDepAll")?.checked;
     doRemoveMod(mod,includeConfig,alsoRemove?dependents:[]);
-  },{disableOk:running});
+  },{disableOk:running,onRunState});
 }
 async function doRemoveMod(mod,includeConfig,dependents){
   dependents=dependents||[];
@@ -7896,7 +7949,7 @@ function renderModTickBar(shown){
     if(el.textContent!==label) el.textContent=label;
     el.disabled=!can[b.id];
     /* The running tip on the two switches says why they are grey; otherwise each says what it does. */
-    el.title=(up&&(b.id==="off"||b.id==="on"))?T("mods.menu.toggle.tip.running"):T(b.titleId);
+    el.title=(up&&(b.id==="off"||b.id==="on"))?runStateTip(S.state&&S.state.status,T("mods.menu.toggle.tip.running")):T(b.titleId);
   }
   reveal(bar,true);
 }
@@ -8329,32 +8382,48 @@ function modDepFailSentence(r){
 function modDepsDialog(who,needs){
   const list=(needs||[]).filter(n=>n&&n.fullName);
   if(!list.length) return null;
-  const up=modRealmUp();
-  const rows=list.map((n,i)=>n.state==="off"
-    ?`<div class="mchk moddep-off"><span>${esc(modDepLine(n))}</span> <button class="btn btn-ghost btn-sm" data-dep-on="${i}">${esc(T("mods.menu.enable"))}</button></div>`
-    :`<label class="mchk"><input type="checkbox" data-dep="${i}" checked> ${esc(modDepLine(n))}</label>`).join("");
-  const m=modalOpen(
-    `<div class="mtitle">${esc(T("mods.deps.dialog.title",{mod:who}))}</div>`+
-    `<div class="mbody"><div class="mbody-note">${esc(T("mods.deps.dialog.note"))}</div>${rows}`+
-    (up?`<div class="mwarn">⚠ ${esc(T("mods.deps.dialog.running"))}</div>`:"")+`</div>`+
-    `<div class="mbtns"><button class="btn btn-ghost btn-sm" id="mCancel">${esc(T("mods.deps.dialog.later"))}</button><button class="btn btn-ember btn-sm" id="mOk">${esc(T("common.button.install"))}</button></div>`);
-  const ok=m.querySelector("#mOk");
-  /* The walk sends requireStopped, so a server holding the plugins open would refuse the
-     first row anyway; the button says so before it is pressed. */
-  if(up) ok.disabled=true;
-  ok.addEventListener("click",()=>{
-    const ticked=[...m.querySelectorAll("input[data-dep]")].filter(c=>c.checked).map(c=>list[Number(c.dataset.dep)]);
-    modalClose();
-    if(!ticked.length){toast("ᚨ "+T("mods.deps.install.none.toast"));return;}
-    modDepsInstall(ticked);
-  });
-  m.querySelector("#mCancel").addEventListener("click",modalClose);
-  [...m.querySelectorAll("button[data-dep-on]")].forEach(b=>b.addEventListener("click",async()=>{
-    const n=list[Number(b.dataset.depOn)];
-    b.disabled=true;
-    await setModEnabled({FullName:n.fullName,ModName:n.name||n.fullName},true);
-  }));
-  return m;
+  /* The ticks live beside the rebuilder, so the language switch draws the dialog again with the
+     boxes the host left. */
+  const ticks=list.map(()=>true), pressed=new Set();
+  /* A server that starts or stops while the dialog is open (1.3.4, issue 36-2): Install and the
+     warning line follow it in place, and nothing else is drawn again. */
+  const gate=()=>{
+    const m=modalBg.firstElementChild; if(!m) return;
+    const up=modRealmUp(), ok=m.querySelector("#mOk");
+    if(ok) ok.disabled=up;
+    modalWarn(m.querySelector(".mbody"),up?T("mods.deps.dialog.running"):"");
+  };
+  const again=()=>{
+    const up=modRealmUp();
+    const rows=list.map((n,i)=>n.state==="off"
+      ?`<div class="mchk moddep-off"><span>${esc(modDepLine(n))}</span> <button class="btn btn-ghost btn-sm" data-dep-on="${i}"${pressed.has(i)?" disabled":""}>${esc(T("mods.menu.enable"))}</button></div>`
+      :`<label class="mchk"><input type="checkbox" data-dep="${i}"${ticks[i]?" checked":""}> ${esc(modDepLine(n))}</label>`).join("");
+    const m=modalOpen(
+      `<div class="mtitle">${esc(T("mods.deps.dialog.title",{mod:who}))}</div>`+
+      `<div class="mbody"><div class="mbody-note">${esc(T("mods.deps.dialog.note"))}</div>${rows}`+
+      (up?`<div class="mwarn">⚠ ${esc(T("mods.deps.dialog.running"))}</div>`:"")+`</div>`+
+      `<div class="mbtns"><button class="btn btn-ghost btn-sm" id="mCancel">${esc(T("mods.deps.dialog.later"))}</button><button class="btn btn-ember btn-sm" id="mOk">${esc(T("common.button.install"))}</button></div>`,
+      again,gate);
+    [...m.querySelectorAll("input[data-dep]")].forEach(c=>c.addEventListener("change",()=>{ticks[Number(c.dataset.dep)]=!!c.checked;}));
+    const ok=m.querySelector("#mOk");
+    /* The walk sends requireStopped, so a server holding the plugins open would refuse the
+       first row anyway; the button says so before it is pressed. */
+    if(up) ok.disabled=true;
+    ok.addEventListener("click",()=>{
+      const ticked=[...m.querySelectorAll("input[data-dep]")].filter(c=>c.checked).map(c=>list[Number(c.dataset.dep)]);
+      modalClose();
+      if(!ticked.length){toast("ᚨ "+T("mods.deps.install.none.toast"));return;}
+      modDepsInstall(ticked);
+    });
+    m.querySelector("#mCancel").addEventListener("click",modalClose);
+    [...m.querySelectorAll("button[data-dep-on]")].forEach(b=>b.addEventListener("click",async()=>{
+      const n=list[Number(b.dataset.depOn)];
+      b.disabled=true; pressed.add(Number(b.dataset.depOn));
+      await setModEnabled({FullName:n.fullName,ModName:n.name||n.fullName},true);
+    }));
+    return m;
+  };
+  return again();
 }
 /* One ticked row at a time through the Mods hall's own add, newest build, with the realm and
    requireStopped, then one scan. A row that fails is said and the walk goes on; a reason that
@@ -8615,6 +8684,37 @@ async function galeRefresh(){
   if(!Native.available) return;
   const st=await Native.call("gale.get",{profile:S.profileName||null}).catch(()=>null);
   if(st) galeApply(st);
+}
+/* The server started or stopped (runStateChanged, 1.3.4, issue 36-2). Who holds this realm's
+   plugins folder was worked out by the host side at the last gale.get or gale.check, and the
+   dialog and its Configs part each kept the answer they opened with, so a host who walked into
+   Mods with the server up, stopped it and pressed Review found Install grey until a second open.
+   This reads the stored follow again (no trip to Gale) and lays the fresh heldBy over the box's
+   state, the open dialog's and the Configs part's, leaving every tick where it was. An answer
+   to an earlier change that lands after a newer one was asked is dropped. */
+let GALE_HELD_SEQ=0;
+async function galeHeldRefresh(){
+  if(!Native.available||!GALE||!GALE.following||!isActiveProfile(GALE.profile)) return;
+  const seq=++GALE_HELD_SEQ;
+  const st=await Native.call("gale.get",{profile:S.profileName||null}).catch(()=>null);
+  if(seq!==GALE_HELD_SEQ||!st||!isActiveProfile(st.profile)) return;
+  const held=st.heldBy||null;
+  if(GALE&&galeSameRealm(GALE.profile,st.profile)&&(GALE.heldBy||null)!==held) galeApply(st);
+  if(GALE_DLG_ST&&galeSameRealm(GALE_DLG_ST.profile,st.profile)) GALE_DLG_ST=Object.assign({},GALE_DLG_ST,{heldBy:held});
+  if(GALE_CFG&&galeSameRealm(GALE_CFG.profile,st.profile)) GALE_CFG=Object.assign({},GALE_CFG,{heldBy:held});
+  galeDialogGate();
+}
+/* The review's run state gates, set again in place: the sentence under both sections, the
+   Configs part's own sentence, and the one button. Nothing is drawn again, so the ticks, the
+   folded sections, the focus and the scroll stay as the host left them. */
+function galeDialogGate(){
+  const m=GALE_DLG, st=GALE_DLG_ST;
+  if(!m||!st||!modalIsOpen()||modalBg.firstElementChild!==m) return;
+  const held=galeHeldBy(st), cfg=galeCfgFor(st);
+  modalWarn(m.querySelector(".mbody"),held?T("mods.gale.dialog.running",{name:held}):"");
+  const cfgHeld=!GALE_CFG_LOADING&&cfg&&cfg.configs&&cfg.configs.ok&&cfg.heldBy&&!held?String(cfg.heldBy):"";
+  modalWarn(m.querySelector("#galeCfg"),cfgHeld?T("mods.gale.configs.running",{name:cfgHeld}):"");
+  galeTicksShow();
 }
 /* One of the three moments. Quiet: a refused call or a dead service is a status line. */
 async function galeCheck(){
@@ -9142,7 +9242,7 @@ function galeDialog(){
   /* Drawn again on a language switch from the same state, with the ticks and the sections as
      the host left them, since both live outside the markup. */
   const again=()=>{
-    const m=modalOpen(galeDialogHtml(GALE_DLG_ST||st),again);
+    const m=modalOpen(galeDialogHtml(GALE_DLG_ST||st),again,galeDialogGate);
     GALE_DLG=m;
     if(m.classList) m.classList.add("galedlg");
     if(typeof m.addEventListener==="function"){
@@ -12415,10 +12515,14 @@ function redrawContextMenu(){
   return true;
 }
 /* The menu goes at once and a copy fades where it stood, the way a dialog leaves. */
-function ctxClose(){fadeGhost(ctxEl);ctxEl.classList.remove("open");ctxEl.style.display="none";ctxEl._items=null;CTX_REDRAW=null;}
+function ctxClose(){fadeGhost(ctxEl);ctxEl.classList.remove("open");ctxEl.style.display="none";ctxEl._items=null;ctxEl._drawn=null;CTX_REDRAW=null;CTX_STATE=false;}
 /* What would open this menu again, at the same corner, in the words that are current
    now. Same reason as the dialog above: a menu is innerHTML written once. */
 let CTX_REDRAW=null;
+/* Whether the open menu greys entries by the run state, so runStateChanged draws it again. A menu
+   whose rebuilder asks the host first (a player's) is left alone: a state change is not its news,
+   and an answer landing after it closed would open it again. */
+let CTX_STATE=false;
 /**
  * Opens the row menu.
  * @param {number} x window coordinates of the corner it hangs from
@@ -12426,18 +12530,27 @@ let CTX_REDRAW=null;
  * @param {string} head the heading, already worded
  * @param {Array} items the rows, each already worded
  * @param {function} [again] opens this same menu from state, for the language switch
+ * @param {boolean} [followsState] its entries grey by the run state: a state change draws it again
  */
-function ctxOpen(x,y,head,items,again){
+function ctxOpen(x,y,head,items,again,followsState){
   CTX_REDRAW=typeof again==="function"?again:null;
+  CTX_STATE=!!followsState&&!!CTX_REDRAW;
   /* Three shapes beside the plain entry: a section label ({section}), an entry whose label
      is markup the caller has already escaped ({html}), and a hover title on an entry that is
      not greyed ({title}). A menu with a long path in it ({wide}) is drawn wider. */
-  ctxEl.innerHTML=`<div class="ctxhead">${esc(head)}</div>`+items.map((it,i)=>it==="hr"?"<hr>":
+  const html=`<div class="ctxhead">${esc(head)}</div>`+items.map((it,i)=>it==="hr"?"<hr>":
     it.section?`<div class="ctxsec">${esc(it.section)}</div>`:
     `<div class="ci${it.danger?" danger":""}${it.disabled?" disabled":""}" data-i="${i}"${it.disabled&&it.tip?` title="${esc(it.tip)}"`:(it.title?` title="${esc(it.title)}"`:"")}><span class="r">${it.r}</span><span class="cilbl">${it.html||esc(it.label)}</span></div>`
   ).join("");
-  ctxEl.classList.toggle("wide",items.some(it=>it&&it.wide));
   ctxEl._items=items;
+  /* The same menu drawn again where it stands with nothing in it changed (a run state change
+     that moved none of its gates) keeps what is on screen, so an entry waiting for its second
+     click stays waiting. */
+  const drawn=x+","+y+"|"+html;
+  if(ctxEl.classList.contains("open")&&ctxEl._drawn===drawn) return;
+  ctxEl._drawn=drawn;
+  ctxEl.innerHTML=html;
+  ctxEl.classList.toggle("wide",items.some(it=>it&&it.wide));
   ctxEl.style.left="0px"; ctxEl.style.top="0px";
   ctxEl.style.display="block"; ctxEl.classList.add("open");
   const r=ctxEl.getBoundingClientRect();
@@ -12479,6 +12592,10 @@ const modalBg=$("#modalBg");
    now, the way promptModal keeps what was typed, so the switch costs it the same round
    trip it costs everything else and nothing more. */
 let MODAL_REDRAW=null;
+/* What sets the open dialog's run state gates again in place (1.3.4, issue 36-2): the button a
+   server that is up holds, and the one warning line that says why. runStateChanged calls it; it
+   never draws the dialog again, so nothing the host ticked, typed, focused or scrolled moves. */
+let MODAL_GATE=null;
 /* True while a dialog is on screen. */
 function modalIsOpen(){return modalBg.classList.contains("open");}
 /* Draws the open dialog again in the words that are current now. Answers false when
@@ -12501,6 +12618,7 @@ function modalClose(){
   modalBg.classList.remove("open");
   modalBg.innerHTML="";
   MODAL_REDRAW=null;
+  MODAL_GATE=null;
   toastLiftUnwatch();
   updateToastLift();
 }
@@ -12518,13 +12636,16 @@ function modalFadeOut(){
  * @param {string} html the dialog, worded and escaped by the caller
  * @param {function} [again] rebuilds this same dialog from state, for the language
  *   switch. Left out, the dialog keeps the words it opened with.
+ * @param {function} [gate] sets the dialog's run state gates again in place, for a server
+ *   that starts or stops while it is open. Left out, a state change leaves the dialog alone.
  */
-function modalOpen(html,again){
+function modalOpen(html,again,gate){
   /* Several flows swap one modal for the next without closing first (the Barrow's
      world drill-down, a wizard step). The outgoing panes are discarded right here,
      so they are released here too. */
   releaseModalScrollCues();
   MODAL_REDRAW=typeof again==="function"?again:null;
+  MODAL_GATE=typeof gate==="function"?gate:null;
   modalBg.innerHTML=`<div class="modal">${html}</div>`;
   modalBg.classList.add("open");
   esWire(modalBg);
@@ -12538,6 +12659,25 @@ function modalOpen(html,again){
   updateToastLift();
   toastLiftWatch(modalBg.firstElementChild);
   return modalBg.firstElementChild;
+}
+/* The one warning line at the foot of a dialog part (box), said, changed or taken away in place
+   as the run state moves: it rolls in and out through reveal and its words fade through
+   revealText, and nothing else in the dialog is drawn again. Only a direct child of box counts,
+   so a warning that belongs to one section of the dialog is never mistaken for it. An empty text
+   takes the line away. */
+function modalWarn(box,text){
+  if(!box||!box.children) return;
+  const line=[...box.children].find(c=>c.classList&&c.classList.contains("mwarn"));
+  if(text){
+    const words="⚠ "+text;
+    if(line){line._leaving=false;revealText(line,words);reveal(line,true);return;}
+    box.insertAdjacentHTML("beforeend",`<div class="mwarn" style="display:none">${esc(words)}</div>`);
+    reveal(box.lastElementChild,true);
+    return;
+  }
+  if(!line||line._leaving) return;
+  line._leaving=true;
+  reveal(line,false,{done:()=>{if(line._leaving) line.remove();}});
 }
 /**
  * Runs `fn` once the dialog that is open right now has gone, however it goes: a button,
@@ -12605,18 +12745,42 @@ function promptModal(title,placeholder,onOk,check,note){
   };
   return again();
 }
-/* @param {{disableOk?:boolean}} [opts] disableOk opens the dialog with its own button off,
-   for a question whose answer is already no: the host still reads why, and the control that
-   would do the thing is not there to be pressed. */
+/* @param {{disableOk?:boolean|function, onRunState?:function}} [opts] disableOk opens the dialog
+   with its own button off, for a question whose answer is already no: the host still reads why,
+   and the control that would do the thing is not there to be pressed. Handed a function, it is
+   asked again on every redraw and every refresh, for an answer that can change while the dialog
+   is open (1.3.4, issue 36-2). onRunState(m,refresh,live) runs when the server starts or stops
+   while this dialog is open: it learns what it needs, then calls refresh() to set the button
+   from disableOk again; live() says whether this dialog is still the one on screen, for an
+   answer that comes back late. */
 function confirmModal(title,bodyHtml,okLabel,onOk,opts){
+  const o=opts||{};
+  const off=()=>!!(typeof o.disableOk==="function"?o.disableOk():o.disableOk);
+  let gate=null;
+  if(typeof o.onRunState==="function"){
+    const live=()=>modalIsOpen()&&MODAL_GATE===gate;
+    const refresh=()=>{
+      if(!live()) return;
+      const ok=modalBg.querySelector("#mOk");
+      if(ok) ok.disabled=off();
+    };
+    gate=()=>o.onRunState(modalBg.firstElementChild,refresh,live);
+  }
   const again=()=>{
+    /* A redraw (the language switch) keeps what the host ticked and where the keyboard was: the
+       boxes and the focus are read off the dialog going away and set on the one replacing it. */
+    const was=modalIsOpen()&&MODAL_REDRAW===again&&modalBg.querySelectorAll?modalBg:null;
+    const ticks=was?[...was.querySelectorAll("input[type=checkbox][id]")].map(b=>[b.id,b.checked]):[];
+    const focusId=was&&document.activeElement&&was.contains(document.activeElement)?document.activeElement.id:"";
     const m=modalOpen(
       `<div class="mtitle">${esc(worded(title))}</div>`+
       `<div class="mbody">${worded(bodyHtml)}</div>`+
       `<div class="mbtns"><button class="btn btn-ghost btn-sm" id="mCancel">${esc(T("common.button.cancel"))}</button><button class="btn btn-ember btn-sm" id="mOk">${esc(worded(okLabel))}</button></div>`,
-      again);
+      again,gate);
+    for(const [id,on] of ticks){const b=m.querySelector("#"+id); if(b) b.checked=on;}
+    if(focusId){const f=m.querySelector("#"+focusId); if(f&&typeof f.focus==="function") f.focus();}
     const ok=m.querySelector("#mOk");
-    if(opts&&opts.disableOk) ok.disabled=true;
+    if(off()) ok.disabled=true;
     ok.addEventListener("click",()=>{try{onOk(m);}finally{modalClose();}});
     m.querySelector("#mCancel").addEventListener("click",modalClose);
     return m;
@@ -19608,7 +19772,7 @@ if(Native.available){
   Native.on("ip.external",d=>{S.extIp=d?.ip??null;renderNet();});
   Native.on("ip.internal",d=>{S.intIp=d?.ip??null;renderNet();});
   Native.on("profiles.changed",()=>{refreshServers();});
-  Native.on("servers.changed",d=>{if(Array.isArray(d)){S.servers=d;renderServerChips();}});
+  Native.on("servers.changed",d=>{if(Array.isArray(d)) setServers(d);});
   /* Statistics keeps itself fresh while it is on screen: open, with its hall (the Map since
      1.3.0) showing, which is what sectOn asks */
   Native.on("server.status",()=>{if(sectOn("skald"))skaldRefresh();});

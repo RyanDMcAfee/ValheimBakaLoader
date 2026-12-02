@@ -715,7 +715,8 @@ test("every switch a dialog builds is wired by one pass over the dialog, not by 
   /* The ONE call, beside esWire, in the one place that knows a dialog exists. A per-dialog call
      is how four of twelve got forgotten in the first place: it is a line somebody has to
      remember to write, and the dialog it is forgotten in is the one nobody walks. */
-  const open = fn("function modalOpen(html,again){");
+  /* 1.3.4 (issue 36-2) gave modalOpen a third parameter, the run state gate; the pass is the same. */
+  const open = fn("function modalOpen(html,again,gate){");
   assert.ok(open.indexOf("wireDialogSwitches(modalBg);") > 0,
     "modalOpen does not wire the switches in the dialog it just wrote");
   assert.ok(open.indexOf("esWire(modalBg);") < open.indexOf("wireDialogSwitches(modalBg);"),

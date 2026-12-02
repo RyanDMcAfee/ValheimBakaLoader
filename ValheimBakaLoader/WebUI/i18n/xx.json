@@ -1893,6 +1893,9 @@
     "mods.menu.toggle.tip.running": {
       "translation": "[Ẋ Stop the server first: its files are loaded while it runs. Ẋ] ẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊ"
     },
+    "mods.menu.toggle.tip.stopping": {
+      "translation": "[Ẋ Waiting for the server to finish stopping. Its files are loaded until it has. Ẋ] ẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊẊ"
+    },
     "mods.menu.reinstall": {
       "translation": "[Ẋ Reinstall this version Ẋ] ẊẊẊẊẊẊẊ"
     },

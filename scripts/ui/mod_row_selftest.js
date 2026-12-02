@@ -124,6 +124,8 @@ function page(opts) {
     /* 1.3.3, issue 34: the Status pill is drawn from modStatusKind and its look table. */
     between("/* MODKIND-BEGIN", "/* MODKIND-END */"),
     between("/* MODROW-BEGIN", "/* MODROW-END */"),
+    /* 1.3.4, issue 36-2: a greyed switch says the server is still stopping while it stops. */
+    between("function runStateTip(", "\n/* RUNSTATE-END */"),
     between("/* MODMENU-BEGIN", "\n/* What one check's answer does to the row"),
   ].join("\n").replace(/^const /gm, "var ").replace(/^let /gm, "var ");
   vm.runInContext(code, context, { filename: "app.js#modrow" });

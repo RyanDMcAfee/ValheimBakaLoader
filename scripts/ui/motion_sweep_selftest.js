@@ -41,6 +41,8 @@
  *  11. 1.3.4 (issues 35 and 36): a toast leaves early only through its own fade, held still a
  *      toast is a plain fade and the stack does not slide, the Gale line rolls inside the Mods
  *      head, the mod updates countdown's seconds are plain text, and the record names all three.
+ *  12. 1.3.4 (issue 36-2): the warning line a server starting or stopping changes under an open
+ *      dialog rolls in and out through reveal and fades its words, and the record names it.
  *
  * Prints one line per rule and exits non zero on any failure.
  *
@@ -319,6 +321,20 @@ test("11. the toasts keep their place, the Gale line rolls in the Mods head, the
   assert.ok(!/revealText|reveal\(|\.animate\(/.test(tick), "a second of the countdown animates");
   assert.ok(RECORD.includes("`toastBirth`, `toastStackLeave` (1.3.4, issue 35)") && RECORD.includes("`modUpdPaint` (1.3.4, issue 36)")
     && RECORD.includes("since 1.3.4 (issue 36) the last row of the Mods head"), "docs/motion-sweep.md does not record the 1.3.4 toasts, Gale line and countdown");
+});
+
+test("12. a dialog's run state line rolls in and out in place, and the dialog is never drawn again for it (1.3.4)", () => {
+  /* Issue 36-2: a server that starts or stops while a dialog is open changes its warning line and
+     its button where they stand. The line comes and goes through reveal, its words through
+     revealText, and it is written hidden in the markup before it rolls in, never by a display
+     written by hand. */
+  const warn = body("function modalWarn(box,text){");
+  assert.ok(warn.includes('box.insertAdjacentHTML("beforeend",`<div class="mwarn" style="display:none">${esc(words)}</div>`);')
+    && warn.includes("reveal(box.lastElementChild,true);"), "a new warning line pops in rather than rolling");
+  assert.ok(warn.includes("revealText(line,words);"), "a warning line changes its words without a fade");
+  assert.ok(warn.includes("reveal(line,false,{done:()=>{if(line._leaving) line.remove();}});"), "a warning line vanishes rather than rolling away");
+  assert.ok(!/style\.display/.test(warn), "the warning line writes style.display by hand");
+  assert.ok(RECORD.includes("`modalWarn` (1.3.4, issue 36-2)"), "docs/motion-sweep.md does not record the run state line");
 });
 
 console.log(failures.length === 0

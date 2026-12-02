@@ -1376,5 +1376,39 @@ else
   else printf '%s\n' "$out" | sed 's/^/  /'; fail=1; fi
 fi
 
+echo "== 85. issue 36-2: open menus, bars and dialogs follow the server state =="
+# 1.3.4. Every surface that greys an action while a server is up read the state once, when it
+# opened, so a host who stopped the server found Install still grey and reopened the dialog. The
+# quiet ways it comes back: a new gated surface that names no gate, a hook that runs on every
+# repeat of the same status, a realm list from the host that skips the comparison, a surface that
+# throws and stops the rest, and a late answer to an earlier question overwriting a newer one.
+# The selftest drives the real RUNSTATE block and holds the wiring of every gated surface.
+RUNSTATE_SELFTEST="$UI_DIR/run_state_follow_selftest.js"
+if [ -f "$RUNSTATE_SELFTEST" ]; then
+  if out=$(node "$RUNSTATE_SELFTEST"); then printf '%s\n' "$out" | tail -1 | sed 's/^/  /'
+  else printf '%s\n' "$out" | sed 's/^/  /'; fail=1; fi
+else
+  echo "  the run state follow selftest is missing: $RUNSTATE_SELFTEST"; fail=1
+fi
+
+echo "== 86. issue 36-2 in a real browser: the surfaces follow the state and keep what the host set =="
+# Opens the realm chip menu, a Mods row menu, the tick bar, the remove confirm, the needs dialog,
+# the Gale review and the palette against a stand-in host, fires the host's own server.status and
+# servers.changed at them (crash, fast restart, a realm on a shared install), and checks each
+# surface turns its action on and off in place, with ticks, focus and the dialog itself kept, a
+# stale answer dropped, a double click sending one request, and the same status said twice doing
+# nothing. Same readiness question as 40.
+RUNSTATE_PROBE="$UI_DIR/run_state_follow_probe.js"
+if [ ! -f "$RUNSTATE_PROBE" ]; then
+  echo "  the run state follow probe is missing: $RUNSTATE_PROBE"; fail=1
+elif ! command -v node >/dev/null 2>&1; then
+  echo "  NOT RUN: there is no node on this box, so nothing read the page in a browser."
+elif ! ready=$(node "$SWITCH_PROBE" --check); then
+  printf '%s\n' "  NOT RUN: ${ready#switch names probe: }"
+else
+  if out=$(node "$RUNSTATE_PROBE"); then printf '%s\n' "$out" | tail -1 | sed 's/^/  /'
+  else printf '%s\n' "$out" | sed 's/^/  /'; fail=1; fi
+fi
+
 [ $fail -eq 0 ] && echo "GATE: PASS" || echo "GATE: FAIL"
 exit $fail
