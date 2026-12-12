@@ -88,6 +88,7 @@ Nine screens, most with a Norse name as a caption you can switch off. A header o
 - **Menus and dialogs follow the server.** An open menu, the tick bar and the install and remove dialogs enable the moment the server has stopped, with no closing and reopening. [Mods](https://github.com/RyanDMcAfee/ValheimBakaLoader/wiki/Mods)
 - **Mods page.** The Following a Gale profile line is part of the head that stays at the top, Review in Mods closes the mod updates bar, and a test build newer than the profile's pin is shown as Kept, never rolled back. [Gale profiles](https://github.com/RyanDMcAfee/ValheimBakaLoader/wiki/Gale-profiles)
 - **A test copy can replace its earlier test character**, after backing the old one up first. If the backup fails, nothing is replaced. [Multiple servers](https://github.com/RyanDMcAfee/ValheimBakaLoader/wiki/Multiple-servers)
+- **A server with its own copy of the game folder picks up a game update at its next start**, where it used to keep the old server files and fail to start. [Multiple servers](https://github.com/RyanDMcAfee/ValheimBakaLoader/wiki/Multiple-servers)
 
 This release carries language packs for Japanese, Russian, Simplified Chinese and Traditional Chinese, and the client companion zip as a second asset. Update from inside the app, or download the latest zip from the [GitHub release page](https://github.com/RyanDMcAfee/ValheimBakaLoader/releases/latest). Every release is in the [Release notes](https://github.com/RyanDMcAfee/ValheimBakaLoader/wiki/Release-notes).
 

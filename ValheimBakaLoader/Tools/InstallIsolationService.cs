@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -22,6 +23,46 @@ namespace ValheimBakaLoader.Tools
 
         /// <summary>True when loose game files were hard-linked (same volume) rather than copied.</summary>
         public bool UsedHardLinks { get; init; }
+    }
+
+    /// <summary>One root file or folder a refresh could not bring in line, and why.</summary>
+    public sealed record InstallRefreshFailure(string Name, string Reason);
+
+    /// <summary>
+    /// What <see cref="IInstallIsolationService.RefreshFromBase"/> did to one isolated install.
+    /// </summary>
+    public sealed class InstallRefreshResult
+    {
+        /// <summary>
+        /// True when there was no base to follow: no note naming one, the base or its exe gone,
+        /// or the install folder itself gone. Nothing was read for comparison and nothing written.
+        /// </summary>
+        public bool NothingToDo { get; init; }
+
+        /// <summary>The base server exe the install was compared with, or null with nothing to do.</summary>
+        public string BaseExe { get; init; }
+
+        /// <summary>Root files put in place, replaced or added, by file name.</summary>
+        public IReadOnlyList<string> Refreshed { get; init; } = Array.Empty<string>();
+
+        /// <summary>Top level folders the base has that the install was given a junction to.</summary>
+        public IReadOnlyList<string> Linked { get; init; } = Array.Empty<string>();
+
+        /// <summary>Root files and folders that should have changed and could not.</summary>
+        public IReadOnlyList<InstallRefreshFailure> NotRefreshed { get; init; } = Array.Empty<InstallRefreshFailure>();
+
+        /// <summary>
+        /// Every .exe and .dll in the base root that the install still does not match once the
+        /// pass is over, read again after it rather than taken from the failures, so a start
+        /// that would load an old player beside new game data can be refused by name.
+        /// </summary>
+        public IReadOnlyList<string> StillDifferent { get; init; } = Array.Empty<string>();
+
+        /// <summary>True when anything on disk was changed.</summary>
+        public bool Changed => Refreshed.Count > 0 || Linked.Count > 0;
+
+        /// <summary>The answer for an install with no base to follow.</summary>
+        public static InstallRefreshResult Nothing { get; } = new() { NothingToDo = true };
     }
 
     public interface IInstallIsolationService
@@ -85,6 +126,28 @@ namespace ValheimBakaLoader.Tools
         /// </para>
         /// </summary>
         bool EnsureSharedBepInEx(string baseExePath, string installDir);
+
+        /// <summary>
+        /// Brings the loose root files of one isolated install in line with the base its note
+        /// names, and gives it a junction to any top level folder the base has gained since.
+        /// <para>
+        /// The folders follow the base on their own because they are junctions. The root files
+        /// do not: they are hard links, and Steam replaces a file by writing a new one and
+        /// swapping it in, which leaves the link holding the old bytes. After a game update the
+        /// install then ran an old valheim_server.exe and UnityPlayer.dll against new game
+        /// data, and Unity refused to load it. This runs before every start of such an install.
+        /// </para>
+        /// <para>
+        /// It only ever writes inside the install, never throws for one bad file, and answers
+        /// what it changed and what it could not. The host's own doorstop_config.ini and start
+        /// scripts are only added when missing, and BakaLoader's bookkeeping never travels.
+        /// </para>
+        /// <para>
+        /// The default answer is "nothing to do", which is what every stand in that predates
+        /// this keeps saying.
+        /// </para>
+        /// </summary>
+        InstallRefreshResult RefreshFromBase(string installDir) => InstallRefreshResult.Nothing;
     }
 
     /// <summary>
@@ -269,7 +332,7 @@ namespace ValheimBakaLoader.Tools
             var installDir = MakeUniqueInstallDirectory(instancesRoot, profileName);
             Directory.CreateDirectory(installDir);
 
-            var sameVolume = SameVolume(baseDir, installDir);
+            var sameVolume = IsSameVolume(baseDir, installDir);
             Logger.Information("Provisioning isolated install for '{0}' at {1} (sameVolume={2}, seedPlugins={3}).",
                 profileName, installDir, sameVolume, seedPluginsFromBase);
 
@@ -303,6 +366,9 @@ namespace ValheimBakaLoader.Tools
                 // Every loose root file: the exe, its config, the doorstop files, and anything a
                 // game update drops beside them. The one exception is BakaLoader's own
                 // bookkeeping, which describes the install it sits in and belongs to no other.
+                // Unlike the junctions above, these do NOT follow a later update by themselves:
+                // Steam swaps a new file in under the old name and the hard link keeps the old
+                // bytes. RefreshFromBase, run before every start, is what brings them along.
                 foreach (var file in Directory.EnumerateFiles(baseDir))
                 {
                     if (IsBookkeepingFile(file)) continue;
@@ -509,7 +575,7 @@ namespace ValheimBakaLoader.Tools
             if (!Directory.Exists(srcBep)) return false;
 
             var dstBep = Path.Combine(installDir, "BepInEx");
-            var sameVolume = SameVolume(baseDir, installDir);
+            var sameVolume = IsSameVolume(baseDir, installDir);
             var changed = false;
 
             Directory.CreateDirectory(dstBep);
@@ -565,6 +631,370 @@ namespace ValheimBakaLoader.Tools
                 Logger.Information("Shared the base install's BepInEx into {0}.", installDir);
 
             return changed;
+        }
+
+        // ------------------------------------------------------------------ following the base
+
+        /// <summary>The marker an old file carries while it waits to be deleted after a swap.</summary>
+        public const string AsideMarker = ".bakaold-";
+
+        /// <summary>The marker a new file carries between landing in the folder and its swap.</summary>
+        public const string IncomingMarker = ".bakanew-";
+
+        /// <summary>
+        /// Root files that are the host's own text and never overwritten, only added when the
+        /// install has none: the doorstop config names the loader the host chose, and a start
+        /// script is something people edit. Everything else in the root is the game's or the
+        /// loader's and follows the base.
+        /// </summary>
+        private static bool IsHostKeptFile(string name)
+        {
+            if (string.Equals(name, BepInExDoorstop.FileName, StringComparison.OrdinalIgnoreCase)) return true;
+            var extension = Path.GetExtension(name);
+            return string.Equals(extension, ".bat", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(extension, ".cmd", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(extension, ".sh", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>The files Unity loads at start, which a start is refused over when stale.</summary>
+        private static bool IsLoadedBinary(string name)
+        {
+            var extension = Path.GetExtension(name);
+            return string.Equals(extension, ".exe", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(extension, ".dll", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsSwapLeftover(string name) =>
+            name.IndexOf(AsideMarker, StringComparison.OrdinalIgnoreCase) >= 0
+            || name.IndexOf(IncomingMarker, StringComparison.OrdinalIgnoreCase) >= 0;
+
+        /// <summary>
+        /// Test seam: stands in for the volume check, so the copy path can be proved on a
+        /// machine whose temp folder sits on one volume. Null asks the disk.
+        /// </summary>
+        internal bool? SameVolumeOverride { get; set; }
+
+        /// <summary>
+        /// Test seam: called with the file name after the old file has been moved aside and
+        /// before the new one is moved in. A throw here is a swap that failed half way.
+        /// </summary>
+        internal Action<string> BeforeSwapIn { get; set; }
+
+        private bool IsSameVolume(string a, string b) => SameVolumeOverride ?? SameVolume(a, b);
+
+        public InstallRefreshResult RefreshFromBase(string installDir)
+        {
+            if (string.IsNullOrWhiteSpace(installDir) || !Directory.Exists(installDir))
+            {
+                Logger.Information("Not refreshing the server's own copy of the install at {0}: the folder is not there.",
+                    installDir ?? "<null>");
+                return InstallRefreshResult.Nothing;
+            }
+
+            // Only ever an install BakaLoader made. Whatever the note says, this never writes
+            // into a folder that could be somebody's base install.
+            if (!IsManagedInstallDirectory(installDir))
+            {
+                Logger.Information("Not refreshing {0}: it is not an install BakaLoader made for a server.", installDir);
+                return InstallRefreshResult.Nothing;
+            }
+
+            // The base is the one the note names and no other. An install with no note was made
+            // before the note existed, and a guess at its base could be another Valheim server.
+            var baseExe = RecordedBaseExe(installDir);
+            if (baseExe == null)
+            {
+                Logger.Information(
+                    "Not refreshing {0}: it carries no note naming the install it was made from, so there is no base to follow.",
+                    installDir);
+                return InstallRefreshResult.Nothing;
+            }
+
+            if (!File.Exists(baseExe))
+            {
+                Logger.Information("Not refreshing {0}: the install it was made from is gone ({1}).", installDir, baseExe);
+                return InstallRefreshResult.Nothing;
+            }
+
+            string baseDir, instDir;
+            try
+            {
+                baseDir = Path.GetDirectoryName(Path.GetFullPath(baseExe))?.TrimEnd(Path.DirectorySeparatorChar);
+                instDir = Path.GetFullPath(installDir).TrimEnd(Path.DirectorySeparatorChar);
+            }
+            catch (Exception e)
+            {
+                Logger.Information("Not refreshing {0}: {1}", installDir, e.Message);
+                return InstallRefreshResult.Nothing;
+            }
+
+            if (string.IsNullOrWhiteSpace(baseDir) || string.Equals(baseDir, instDir, StringComparison.OrdinalIgnoreCase))
+            {
+                Logger.Information("Not refreshing {0}: its note names the install itself.", installDir);
+                return InstallRefreshResult.Nothing;
+            }
+
+            var sameVolume = IsSameVolume(baseDir, instDir);
+            var refreshed = new List<string>();
+            var linked = new List<string>();
+            var failed = new List<InstallRefreshFailure>();
+
+            // What an earlier pass could not delete: an old file a crash handler still held, or
+            // a new one a pass that died never moved in. Best effort; the swaps below make their
+            // own names and never depend on these being gone.
+            foreach (var file in SafeFiles(instDir))
+            {
+                if (!IsSwapLeftover(Path.GetFileName(file))) continue;
+                try { File.Delete(file); }
+                catch (Exception e) { Logger.Debug("Could not delete the leftover {0}: {1}", file, e.Message); }
+            }
+
+            // A top level folder the base gained since the install was made gets the junction
+            // ProvisionInstall would have given it. A folder the install already has is its own
+            // business, junction or real, and BepInEx is never a junction.
+            foreach (var dir in SafeDirectories(baseDir))
+            {
+                var name = Path.GetFileName(dir);
+                if (SkippedTopLevelDirs.Contains(name, StringComparer.OrdinalIgnoreCase)) continue;
+                if (string.Equals(name, "BepInEx", StringComparison.OrdinalIgnoreCase)) continue;
+
+                var destination = Path.Combine(instDir, name);
+                if (Directory.Exists(destination) || File.Exists(destination)) continue;
+
+                try
+                {
+                    CreateJunctionOrThrow(destination, dir);
+                    linked.Add(name);
+                }
+                catch (Exception e)
+                {
+                    failed.Add(new InstallRefreshFailure(name, e.Message));
+                    Logger.Warning("Could not link the new game folder {0} into {1}: {2}", name, instDir, e.Message);
+                }
+            }
+
+            var baseNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var file in SafeFiles(baseDir))
+            {
+                var name = Path.GetFileName(file);
+                baseNames.Add(name);
+
+                if (IsBookkeepingFile(file) || IsSwapLeftover(name)) continue;
+
+                var destination = Path.Combine(instDir, name);
+                if (Directory.Exists(destination)) continue;   // a folder by that name is not ours to replace
+
+                var present = File.Exists(destination);
+                if (present && IsHostKeptFile(name)) continue;
+                if (present && SameContents(file, destination)) continue;
+
+                var error = SwapIn(file, destination, sameVolume);
+                if (error == null)
+                {
+                    refreshed.Add(name);
+                }
+                else
+                {
+                    failed.Add(new InstallRefreshFailure(name, error));
+                    Logger.Warning("Could not refresh {0} in {1} from the base install: {2}", name, instDir, error);
+                }
+            }
+
+            // A file the base no longer carries is left where it is: it may be the host's, and
+            // a game update that drops one never needed it gone from a copy to start.
+            var extra = SafeFiles(instDir)
+                .Select(f => Path.GetFileName(f))
+                .Where(n => !baseNames.Contains(n) && !IsBookkeepingFile(n) && !IsSwapLeftover(n))
+                .ToList();
+            if (extra.Count > 0)
+                Logger.Debug("Left alone in {0}, not in the base install: {1}", instDir, string.Join(", ", extra));
+
+            // Asked again rather than taken from the failures above, so the answer is what is on
+            // disk now: an exe or dll that still differs is a start that dies inside Unity.
+            var stillDifferent = new List<string>();
+            foreach (var file in SafeFiles(baseDir))
+            {
+                var name = Path.GetFileName(file);
+                if (IsBookkeepingFile(file) || IsSwapLeftover(name) || !IsLoadedBinary(name)) continue;
+
+                var destination = Path.Combine(instDir, name);
+                if (!File.Exists(destination) || !SameContents(file, destination)) stillDifferent.Add(name);
+            }
+
+            if (refreshed.Count > 0 || linked.Count > 0)
+            {
+                var named = refreshed.Concat(linked.Select(n => n + Path.DirectorySeparatorChar)).ToList();
+                Logger.Information("Brought {0} file(s) in {1} in line with the base install {2}: {3}",
+                    named.Count, instDir, baseDir, string.Join(", ", named));
+            }
+
+            return new InstallRefreshResult
+            {
+                BaseExe = Path.GetFullPath(baseExe),
+                Refreshed = refreshed,
+                Linked = linked,
+                NotRefreshed = failed,
+                StillDifferent = stillDifferent,
+            };
+        }
+
+        /// <summary>
+        /// Puts <paramref name="source"/> in place as <paramref name="destination"/>, or answers
+        /// why it could not. The new file lands under a temp name first, the old one is moved
+        /// aside, the new one is moved in, and only then is the old one deleted. A rename works
+        /// on a file another process has loaded, where an overwrite does not; and a swap that
+        /// fails half way puts the old file back, so the install never loses a file it had.
+        /// </summary>
+        private string SwapIn(string source, string destination, bool sameVolume)
+        {
+            var folder = Path.GetDirectoryName(destination);
+            var name = Path.GetFileName(destination);
+            var stamp = DateTime.UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture);
+
+            var incoming = FreeName(Path.Combine(folder, name + IncomingMarker + stamp));
+            try
+            {
+                LinkOrCopyFile(source, incoming, sameVolume);
+            }
+            catch (Exception e)
+            {
+                TryDeleteFile(incoming);
+                return e.Message;
+            }
+
+            string aside = null;
+            if (File.Exists(destination))
+            {
+                aside = FreeName(Path.Combine(folder, name + AsideMarker + stamp));
+                try
+                {
+                    File.Move(destination, aside);
+                }
+                catch (Exception e)
+                {
+                    // Held without delete sharing: the old file never moved, so it is still
+                    // there under its own name and only the new one has to go.
+                    TryDeleteFile(incoming);
+                    return e.Message;
+                }
+            }
+
+            try
+            {
+                BeforeSwapIn?.Invoke(name);
+                File.Move(incoming, destination);
+            }
+            catch (Exception e)
+            {
+                if (aside != null && !File.Exists(destination))
+                {
+                    try { File.Move(aside, destination); }
+                    catch (Exception back)
+                    {
+                        Logger.Warning("Could not put {0} back after a failed refresh; the old file is {1}: {2}",
+                            name, aside, back.Message);
+                    }
+                }
+
+                TryDeleteFile(incoming);
+                return e.Message;
+            }
+
+            // The old file can still be held open (a crash handler, a scanner). It is renamed out
+            // of the way already, so it stays until the next refresh cleans it.
+            if (aside != null) TryDeleteFile(aside);
+            return null;
+        }
+
+        /// <summary>
+        /// The rule for "this root file already matches the base": same length and same last
+        /// write time is equal without reading (a hard link shares both, and a copy keeps the
+        /// time), otherwise the bytes decide. A file that cannot be read is not proved equal.
+        /// </summary>
+        private static bool SameContents(string basePath, string instancePath)
+        {
+            try
+            {
+                // Built from the path on purpose: an entry from a folder listing carries the
+                // size the directory remembered, which for a hard link can be an old one.
+                var a = new FileInfo(basePath);
+                var b = new FileInfo(instancePath);
+                if (!a.Exists || !b.Exists) return false;
+                if (a.Length != b.Length) return false;
+                if (a.LastWriteTimeUtc == b.LastWriteTimeUtc) return true;
+
+                const FileShare share = FileShare.ReadWrite | FileShare.Delete;
+                using var left = new FileStream(basePath, FileMode.Open, FileAccess.Read, share, 1, FileOptions.SequentialScan);
+                using var right = new FileStream(instancePath, FileMode.Open, FileAccess.Read, share, 1, FileOptions.SequentialScan);
+
+                var bufferA = new byte[81920];
+                var bufferB = new byte[81920];
+                while (true)
+                {
+                    var readA = ReadFull(left, bufferA);
+                    var readB = ReadFull(right, bufferB);
+                    if (readA != readB) return false;
+                    if (readA == 0) return true;
+                    if (!bufferA.AsSpan(0, readA).SequenceEqual(bufferB.AsSpan(0, readB))) return false;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static int ReadFull(Stream stream, byte[] buffer)
+        {
+            var total = 0;
+            while (total < buffer.Length)
+            {
+                var read = stream.Read(buffer, total, buffer.Length - total);
+                if (read == 0) break;
+                total += read;
+            }
+            return total;
+        }
+
+        /// <summary>The path itself when nothing is there, otherwise the first free "-n" after it.</summary>
+        private static string FreeName(string path)
+        {
+            var candidate = path;
+            for (var n = 2; File.Exists(candidate) || Directory.Exists(candidate); n++)
+                candidate = path + "-" + n.ToString(CultureInfo.InvariantCulture);
+            return candidate;
+        }
+
+        private void TryDeleteFile(string path)
+        {
+            try
+            {
+                if (File.Exists(path)) File.Delete(path);
+            }
+            catch (Exception e)
+            {
+                Logger.Debug("Could not delete {0}: {1}", path, e.Message);
+            }
+        }
+
+        private List<string> SafeFiles(string dir)
+        {
+            try { return Directory.EnumerateFiles(dir).ToList(); }
+            catch (Exception e)
+            {
+                Logger.Debug("Could not list the files in {0}: {1}", dir, e.Message);
+                return new List<string>();
+            }
+        }
+
+        private List<string> SafeDirectories(string dir)
+        {
+            try { return Directory.EnumerateDirectories(dir).ToList(); }
+            catch (Exception e)
+            {
+                Logger.Debug("Could not list the folders in {0}: {1}", dir, e.Message);
+                return new List<string>();
+            }
         }
 
         public bool IsManagedInstall(string installDir) => IsManagedInstallDirectory(installDir);

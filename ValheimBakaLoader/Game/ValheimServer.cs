@@ -870,6 +870,7 @@ namespace ValheimBakaLoader.Game
         private readonly ICommanderInstaller CommanderInstaller;
         private readonly IMaxPlayersInstaller MaxPlayersInstaller;
         private readonly PlayerListService PlayerLists;
+        private readonly IInstallIsolationService InstallIsolation;
 
         // Rebuilt on every Start(); tails the new process's stdout/stderr.
         private IValheimServerLogger ServerLogger;
@@ -884,7 +885,8 @@ namespace ValheimBakaLoader.Game
             IKillAllInstaller killAllInstaller,
             ICommanderInstaller commanderInstaller,
             IMaxPlayersInstaller maxPlayersInstaller,
-            PlayerListService playerListService)
+            PlayerListService playerListService,
+            IInstallIsolationService installIsolation)
         {
             // Every line this server writes to the application log is its realm's, and so is
             // every line the work it starts writes (AppLog.ForRealm at each entry point below).
@@ -899,6 +901,7 @@ namespace ValheimBakaLoader.Game
             CommanderInstaller = commanderInstaller;
             MaxPlayersInstaller = maxPlayersInstaller;
             PlayerLists = playerListService;
+            InstallIsolation = installIsolation;
 
             LogLineRules = BuildLogLineRules();
             StatusChanged += OnStatusTransition;
@@ -1498,9 +1501,17 @@ namespace ValheimBakaLoader.Game
             if (ConfirmLaunchAsync == null)
             {
                 // No guard wired: nothing is awaited, so the claim is only wanted for the
-                // length of the start itself.
-                try { StartCore(options, null); }
+                // length of the start itself. The server's own copy of the install is brought
+                // in line inside the claim, so nothing else can start it half refreshed.
+                string refused = null;
+                try
+                {
+                    refused = RefreshInstallCopy(options).StaleFiles;
+                    if (refused == null) StartCore(options, null);
+                }
                 finally { ReleaseLaunch(); }
+
+                if (refused != null) RefuseStaleInstallCopy(options, reason, automatic, refused);
                 return;
             }
 
@@ -1586,6 +1597,19 @@ namespace ValheimBakaLoader.Game
                     ApplicationLogger.Information("Launch guard cleared {name}: {note}", options.Name, decision.Note);
                 }
 
+                // Last thing before the process: the server's own copy of the install follows the
+                // base it was made from. Here and not before the guard, because the guard can wait
+                // on the host for minutes and Steam may write in that time. When it changed the
+                // exe the build is read again, so what is recorded as launched is what ran.
+                var copy = RefreshInstallCopy(options);
+                if (copy.StaleFiles != null)
+                {
+                    ReleaseLaunch();
+                    RefuseStaleInstallCopy(options, reason, automatic, copy.StaleFiles);
+                    return;
+                }
+                if (copy.Changed) current = ProbeInstall(options);
+
                 // The claim is held ACROSS the start, exactly as the unguarded branch above holds
                 // it. StartCore sets nothing a second caller would notice until it has copied the
                 // companion plugins onto disk and rewritten the access lists, which is tens of
@@ -1612,6 +1636,60 @@ namespace ValheimBakaLoader.Game
                 SettleLaunch(reason, held: false, error: e.Message);
             }
         }
+
+        /// <summary>
+        /// Brings the server's own copy of the install in line with the base it was made from,
+        /// for a server that runs from one (an install under the instances root) and for no
+        /// other. Answers the .exe and .dll files that still differ from the base afterwards
+        /// (null when none do, which is a go), and whether anything on disk changed.
+        /// <para>
+        /// The refusal is the whole point of the check. A copy left on the old valheim_server.exe
+        /// and UnityPlayer.dll after a game update dies in its first second with "Invalid
+        /// serialized file version" and a modal "Failed to initialize player" box, every time,
+        /// so starting it anyway only adds a crash box to close. A refresh that could not run
+        /// at all says so in the log and the start goes ahead as it always did.
+        /// </para>
+        /// </summary>
+        private (string StaleFiles, bool Changed) RefreshInstallCopy(IValheimServerOptions options)
+        {
+            var exe = options.ServerExePath;
+            if (InstallIsolation == null || !InstallIsolationService.IsManagedInstallExe(exe)) return (null, false);
+
+            InstallRefreshResult result;
+            try
+            {
+                result = InstallIsolation.RefreshFromBase(Path.GetDirectoryName(PathCheck.Resolve(exe)));
+            }
+            catch (Exception e)
+            {
+                ApplicationLogger.Warning("Could not bring the server's own copy of the install up to date: {message}", e.Message);
+                return (null, false);
+            }
+
+            if (result == null || result.NothingToDo) return (null, false);
+            if (result.StillDifferent.Count == 0) return (null, result.Changed);
+
+            return (string.Join(", ", result.StillDifferent), result.Changed);
+        }
+
+        /// <summary>
+        /// Leaves the server down because its copy of the install still holds an old exe or dll,
+        /// and says which. An automatic launch asks again later, the same way a launch refused
+        /// for a running update does: the old server window or crash box holding the file may
+        /// well be closed by then.
+        /// </summary>
+        private void RefuseStaleInstallCopy(IValheimServerOptions options, string reason, bool automatic, string staleFiles)
+        {
+            // The application log stays English; the host reads the sentence in the language
+            // the host side sentences are written in.
+            ApplicationLogger.Warning("Start refused for {name} ({reason}): {message}", options.Name, reason,
+                HostCatalog.EmbeddedEnglish.Say(StaleInstallCopyMessageId, ("file", staleFiles)));
+            if (automatic) ArmLaunchRetry(options, reason);
+            SettleLaunch(reason, held: false, error: HostCatalog.T("host.start.stale_copy", ("file", staleFiles)));
+        }
+
+        /// <summary>The catalog id of the sentence a start refused over a stale install copy carries.</summary>
+        public const string StaleInstallCopyMessageId = "host.start.stale_copy";
 
         /// <summary>
         /// Announces that a launch attempt is over and the server is still down. Best effort:

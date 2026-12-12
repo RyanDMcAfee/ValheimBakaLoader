@@ -2,7 +2,7 @@
   "_meta": {
     "language": "en",
     "appVersion": "1.3.4",
-    "catalog": 22
+    "catalog": 23
   },
   "keys": {
     "pal.cmd.restart_server": { "lore": "Restart server" },
@@ -2556,6 +2556,7 @@
     "host.time.seconds": { "lore": { "one": "{count} second", "other": "{count} seconds" }, "plural": "count" },
     "host.saga.unsaved_stop": { "lore": "{server} stopped without reporting a world save. The world {world} may be up to one save interval behind what the players last saw.", "params": { "server": "text", "world": "text" } },
     "host.saga.launcher_missing": { "lore": "The launcher ValheimBakaLoader.exe is missing from the BakaLoader folder, which usually means an antivirus took it, so BakaLoader is running through dotnet instead. Everything works the same. Start {script} in that folder to open BakaLoader this way until the launcher is back.", "params": { "script": "text" } },
+    "host.start.stale_copy": { "lore": "This server's own copy of the game folder could not be brought up to date with the game install ({file}), so the server was not started. Close the old server window or any crash box that is still open, then start again.", "params": { "file": "text" } },
     "host.updater.title": { "lore": "Updating BakaLoader" },
     "host.updater.waiting": { "lore": "Waiting for BakaLoader to close" },
     "host.updater.copying": { "lore": "Putting the new files in place" },
