@@ -328,12 +328,17 @@ namespace ValheimBakaLoader.Tests.Tools
 
         // ---------------------------------------------------------------- 10. nothing to follow
 
+        // B5 asked a copy with no note for nothing and a copy whose note named a gone base for
+        // nothing, junctions or not. Since B5b the folders a copy's junctions point at are its
+        // base, so both of those now hold only for a copy with no junction at all; the copy
+        // that has them is the owner's case below.
         [Fact]
-        public void A_copy_with_no_note_follows_nothing_and_writes_nothing()
+        public void A_copy_with_no_note_and_no_junctions_follows_nothing_and_writes_nothing()
         {
             if (!JunctionsWork()) return;
             var install = Provision("No Note");
             File.Delete(Path.Combine(install, InstallIsolationService.InstanceMarkerName));
+            UnlinkFolders(install);
             SteamReplace("UnityPlayer.dll", "player 85");
             var before = Snapshot(install);
 
@@ -346,12 +351,13 @@ namespace ValheimBakaLoader.Tests.Tools
         }
 
         [Fact]
-        public void A_note_naming_a_base_that_is_gone_follows_nothing()
+        public void A_note_naming_a_base_that_is_gone_follows_nothing_when_no_folder_is_a_junction()
         {
             if (!JunctionsWork()) return;
             var install = Provision("Gone Base");
             File.WriteAllText(Path.Combine(install, InstallIsolationService.InstanceMarkerName),
                 "{\"schema\":1,\"baseExe\":\"" + Path.Combine(Root, "gone", "valheim_server.exe").Replace("\\", "\\\\") + "\"}");
+            UnlinkFolders(install);
             SteamReplace("UnityPlayer.dll", "player 85");
             var before = Snapshot(install);
 
@@ -359,6 +365,214 @@ namespace ValheimBakaLoader.Tests.Tools
 
             Assert.True(result.NothingToDo);
             Assert.Equal(before, Snapshot(install));
+        }
+
+        // ---------------------------------------------------------------- B5b. the junctions name the base
+
+        /// <summary>
+        /// The owner's machine on 2026-12-12: both server copies, the one that crashed included,
+        /// were made before the note existed. Their junctions still say where the game data
+        /// comes from, and the exe has to match the data it loads.
+        /// </summary>
+        [Fact]
+        public void A_copy_made_before_the_note_existed_follows_the_base_its_folders_point_at()
+        {
+            if (!JunctionsWork()) return;
+            var made = Service.ProvisionInstall(BaseExe, "Second Sunset", seedPluginsFromBase: false);
+            var install = made.InstallDirectory;
+            Assert.True(made.UsedHardLinks);
+
+            // Real hard links, which is what Steam's swap breaks: a write in place shows through
+            // both names, where a copy would keep its own bytes.
+            using (var stream = new FileStream(Path.Combine(BaseDir, "steam_api64.dll"), FileMode.Open, FileAccess.Write))
+                stream.WriteByte((byte)'S');
+            Assert.Equal("Steam api june", Read(install, "steam_api64.dll"));
+            Assert.True(new DirectoryInfo(Path.Combine(install, "valheim_server_Data")).Attributes.HasFlag(FileAttributes.ReparsePoint));
+            var note = Path.Combine(install, InstallIsolationService.InstanceMarkerName);
+            File.Delete(note);
+
+            SteamReplace("UnityPlayer.dll", "player 6000.0.85f2, a little longer");
+            SteamReplace("valheim_server.exe", "server exe built for 6000.0.85f2");
+            SteamReplace("steam_api64.dll", "steam api december, longer");
+
+            // Stale, exactly as the owner's copy was.
+            Assert.Equal("player 6000.0.75f1", Read(install, "UnityPlayer.dll"));
+            Assert.Equal("server exe built for 6000.0.75f1", Read(install, "valheim_server.exe"));
+            Assert.Null(InstallIsolationService.RecordedBaseExe(install));
+
+            var result = Service.RefreshFromBase(install);
+
+            Assert.False(result.NothingToDo);
+            Assert.Contains("UnityPlayer.dll", result.Refreshed);
+            Assert.Contains("valheim_server.exe", result.Refreshed);
+            Assert.Contains("steam_api64.dll", result.Refreshed);
+            Assert.Empty(result.NotRefreshed);
+            Assert.Empty(result.StillDifferent);
+            AssertRootMatchesBase(install);
+            Assert.Equal(Path.GetFullPath(BaseExe), result.BaseExe, ignoreCase: true);
+
+            // The note is back, naming that base, and written once.
+            Assert.Equal(Path.GetFullPath(BaseExe), InstallIsolationService.RecordedBaseExe(install), ignoreCase: true);
+            var stamped = new FileInfo(note).LastWriteTimeUtc;
+            var before = Snapshot(install);
+            var again = Service.RefreshFromBase(install);
+            Assert.False(again.Changed);
+            Assert.Equal(before, Snapshot(install));
+            Assert.Equal(stamped, new FileInfo(note).LastWriteTimeUtc);
+            Assert.Empty(Log.Lines.Where(l => l.Level == LogEventLevel.Warning));
+        }
+
+        [Fact]
+        public void A_note_and_folders_that_disagree_follow_the_folders_with_one_warning()
+        {
+            if (!JunctionsWork()) return;
+            var install = Provision("Two Bases");
+            var otherExe = MakeBase(Path.Combine(Root, "other", "Valheim A"), "server exe of base A");
+            File.WriteAllText(Path.Combine(install, InstallIsolationService.InstanceMarkerName),
+                "{\"schema\":1,\"baseExe\":\"" + otherExe.Replace("\\", "\\\\") + "\"}");
+
+            SteamReplace("UnityPlayer.dll", "player 85 of base B");
+            SteamReplace("valheim_server.exe", "server exe 85 of base B");
+
+            var result = Service.RefreshFromBase(install);
+
+            Assert.False(result.NothingToDo);
+            Assert.Empty(result.StillDifferent);
+            AssertRootMatchesBase(install);
+            Assert.Equal("server exe 85 of base B", Read(install, "valheim_server.exe"));
+            Assert.Equal(Path.GetFullPath(BaseExe), result.BaseExe, ignoreCase: true);
+
+            var warnings = Log.Lines.Where(l => l.Level == LogEventLevel.Warning).ToList();
+            Assert.Single(warnings);
+            Assert.Contains(Path.GetDirectoryName(otherExe), warnings[0].Text, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains(BaseDir, warnings[0].Text, StringComparison.OrdinalIgnoreCase);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Folders_that_point_at_two_installs_follow_nothing(bool withNote)
+        {
+            if (!JunctionsWork()) return;
+            var install = Provision("Split" + (withNote ? " Noted" : ""));
+            if (!withNote) File.Delete(Path.Combine(install, InstallIsolationService.InstanceMarkerName));
+            var otherExe = MakeBase(Path.Combine(Root, "other", "Valheim C"), "server exe of base C");
+            Relink(install, "MonoBleedingEdge", Path.Combine(Path.GetDirectoryName(otherExe), "MonoBleedingEdge"));
+            SteamReplace("UnityPlayer.dll", "player 85");
+            var before = Snapshot(install);
+
+            var result = Service.RefreshFromBase(install);
+
+            Assert.True(result.NothingToDo);
+            Assert.Equal(before, Snapshot(install));
+            Assert.Equal("player 6000.0.75f1", Read(install, "UnityPlayer.dll"));
+            Assert.Equal(1, Log.Count(LogEventLevel.Information, "Not refreshing"));
+        }
+
+        [Fact]
+        public void Folders_that_point_at_a_folder_with_no_server_exe_follow_nothing()
+        {
+            if (!JunctionsWork()) return;
+            var install = Provision("Data Only");
+            File.Delete(Path.Combine(install, InstallIsolationService.InstanceMarkerName));
+            var dataOnly = Path.Combine(Root, "other", "Data Only");
+            var otherExe = MakeBase(dataOnly, "an exe that will go");
+            File.Move(otherExe, Path.Combine(dataOnly, "valheim_server_old.exe"));
+            Relink(install, "valheim_server_Data", Path.Combine(dataOnly, "valheim_server_Data"));
+            Relink(install, "MonoBleedingEdge", Path.Combine(dataOnly, "MonoBleedingEdge"));
+            var before = Snapshot(install);
+
+            var result = Service.RefreshFromBase(install);
+
+            Assert.True(result.NothingToDo);
+            Assert.Equal(before, Snapshot(install));
+            Assert.Equal(1, Log.Count(LogEventLevel.Information, "Not refreshing"));
+        }
+
+        [Fact]
+        public void Folders_that_point_at_an_uninstalled_base_follow_nothing_and_throw_nothing()
+        {
+            if (!JunctionsWork()) return;
+            var install = Provision("Uninstalled");
+            File.Delete(Path.Combine(install, InstallIsolationService.InstanceMarkerName));
+            Directory.Move(BaseDir, Path.Combine(Root, "moved away"));
+            var before = Snapshot(install);
+
+            var result = Service.RefreshFromBase(install);
+
+            Assert.True(result.NothingToDo);
+            Assert.Equal(before, Snapshot(install));
+            Assert.Equal(1, Log.Count(LogEventLevel.Information, "Not refreshing"));
+        }
+
+        /// <summary>
+        /// A copy whose folders point into another copy is never followed, even when that copy
+        /// holds a server exe: an instances root never holds a base, so nothing chains.
+        /// </summary>
+        [Fact]
+        public void Folders_that_point_into_another_copy_follow_nothing()
+        {
+            if (!JunctionsWork()) return;
+            var first = Provision("First Copy");
+            var second = Provision("Second Copy");
+            File.Delete(Path.Combine(second, InstallIsolationService.InstanceMarkerName));
+            UnlinkFolders(first);
+            Relink(second, "valheim_server_Data", Path.Combine(first, "valheim_server_Data"));
+            Relink(second, "MonoBleedingEdge", Path.Combine(first, "MonoBleedingEdge"));
+            File.WriteAllText(Path.Combine(first, "UnityPlayer.dll.new"), "player of the first copy, longer");
+            File.Delete(Path.Combine(first, "UnityPlayer.dll"));
+            File.Move(Path.Combine(first, "UnityPlayer.dll.new"), Path.Combine(first, "UnityPlayer.dll"));
+            var before = Snapshot(second);
+
+            var result = Service.RefreshFromBase(second);
+
+            Assert.True(result.NothingToDo);
+            Assert.Equal(before, Snapshot(second));
+            Assert.Equal(1, Log.Count(LogEventLevel.Information, "Not refreshing"));
+        }
+
+        /// <summary>
+        /// F1: DirectoryInfo.LinkTarget on this runtime reads a junction the service made, as
+        /// the plain path it was made with, outside ASCII too, and a junction whose target is
+        /// gone still answers that path rather than throwing.
+        /// </summary>
+        [Fact]
+        public void A_junction_the_service_made_is_read_back_as_its_target()
+        {
+            if (!JunctionsWork()) return;
+            var target = Path.Combine(Root, "Ærø 第二の夕日 target", "valheim_server_Data");
+            Directory.CreateDirectory(target);
+            var link = Path.Combine(Root, "link 第二");
+            InstallIsolationService.CreateJunctionOrThrow(link, target);
+
+            Assert.Equal(target, new DirectoryInfo(link).LinkTarget, ignoreCase: true);
+            Assert.Equal(target, InstallIsolationService.JunctionTarget(link), ignoreCase: true);
+            Assert.Null(InstallIsolationService.JunctionTarget(Path.GetDirectoryName(target)));
+
+            Directory.Delete(target);
+            Assert.Equal(target, InstallIsolationService.JunctionTarget(link), ignoreCase: true);
+            Directory.Delete(link);
+        }
+
+        [Fact]
+        public void A_copy_with_no_note_and_a_name_outside_ascii_follows_its_folders()
+        {
+            if (!JunctionsWork()) return;
+            var install = Provision("Andre Solnedgang Ærø 第二の夕日");
+            Assert.Contains("第二", install);
+            File.Delete(Path.Combine(install, InstallIsolationService.InstanceMarkerName));
+
+            SteamReplace("UnityPlayer.dll", "player 85, longer");
+            SteamReplace("valheim_server.exe", "exe 85");
+
+            var result = Service.RefreshFromBase(install);
+
+            Assert.Contains("UnityPlayer.dll", result.Refreshed);
+            Assert.Contains("valheim_server.exe", result.Refreshed);
+            Assert.Empty(result.StillDifferent);
+            AssertRootMatchesBase(install);
+            Assert.Equal(Path.GetFullPath(BaseExe), InstallIsolationService.RecordedBaseExe(install), ignoreCase: true);
+            Assert.False(Service.RefreshFromBase(install).Changed);
         }
 
         [Fact]
@@ -498,6 +712,41 @@ namespace ValheimBakaLoader.Tests.Tools
 
         private static string Read(string dir, string name)
             => Encoding.UTF8.GetString(File.ReadAllBytes(Path.Combine(dir, name)));
+
+        /// <summary>Turns every junction in a copy into a real folder with the same files, the way a plain copy looks.</summary>
+        private static void UnlinkFolders(string install)
+        {
+            foreach (var dir in Directory.GetDirectories(install))
+            {
+                var info = new DirectoryInfo(dir);
+                if (!info.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
+                var files = Directory.GetFiles(dir).Select(f => (Path.GetFileName(f), File.ReadAllBytes(f))).ToList();
+                Directory.Delete(dir);
+                Directory.CreateDirectory(dir);
+                foreach (var (name, bytes) in files) File.WriteAllBytes(Path.Combine(dir, name), bytes);
+            }
+        }
+
+        /// <summary>Points one top level folder of a copy somewhere else, through a real junction.</summary>
+        private static void Relink(string install, string name, string target)
+        {
+            var link = Path.Combine(install, name);
+            if (Directory.Exists(link)) Directory.Delete(link);
+            InstallIsolationService.CreateJunctionOrThrow(link, target);
+        }
+
+        /// <summary>Another base install with the same folders as the fixture's, and its own exe.</summary>
+        private static string MakeBase(string dir, string exeText)
+        {
+            Directory.CreateDirectory(Path.Combine(dir, "valheim_server_Data"));
+            File.WriteAllText(Path.Combine(dir, "valheim_server_Data", "globalgamemanagers"), "other data");
+            Directory.CreateDirectory(Path.Combine(dir, "MonoBleedingEdge"));
+            File.WriteAllText(Path.Combine(dir, "MonoBleedingEdge", "mono.dll"), "other mono");
+            File.WriteAllText(Path.Combine(dir, "UnityPlayer.dll"), "player of another base");
+            var exe = Path.Combine(dir, "valheim_server.exe");
+            File.WriteAllText(exe, exeText);
+            return exe;
+        }
 
         private static bool IsLeftover(string path)
         {

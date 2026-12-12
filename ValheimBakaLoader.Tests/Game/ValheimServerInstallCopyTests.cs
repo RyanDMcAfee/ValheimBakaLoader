@@ -168,10 +168,14 @@ namespace ValheimBakaLoader.Tests.Game
         /// <summary>
         /// Item 3 end to end with the real service: the copy's UnityPlayer.dll is held with no
         /// sharing at all, so not even a rename gets through. The start is refused with that
-        /// file named, and no process is asked for.
+        /// file named, and no process is asked for. Without the note (B5b, a copy made before
+        /// the note existed, as both of the owner's were) the refresh still runs, from the base
+        /// the copy's junctions point at, and the held file still refuses the start.
         /// </summary>
-        [Fact]
-        public async Task A_real_copy_whose_old_player_cannot_be_moved_is_refused_by_name()
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task A_real_copy_whose_old_player_cannot_be_moved_is_refused_by_name(bool withNote)
         {
             var isolation = new InstallIsolationService(Mock.Of<IApplicationLogger>());
             var baseDir = Path.Combine(Root, "common", "Valheim dedicated server");
@@ -182,6 +186,9 @@ namespace ValheimBakaLoader.Tests.Game
             IsolatedInstallResult made;
             try { made = isolation.ProvisionInstall(baseExe, "Held", seedPluginsFromBase: false); }
             catch (IOException) { return; }   // this machine or policy will not make junctions
+
+            var note = Path.Combine(made.InstallDirectory, InstallIsolationService.InstanceMarkerName);
+            if (!withNote) File.Delete(note);
 
             File.WriteAllText(Path.Combine(baseDir, "UnityPlayer.dll.new"), "player 85, longer than before");
             File.Delete(Path.Combine(baseDir, "UnityPlayer.dll"));
@@ -208,6 +215,7 @@ namespace ValheimBakaLoader.Tests.Game
             server.Start(Options(made.ServerExePath));
             await WaitUntil(() => server.Status == ServerStatus.Starting);
             Assert.Equal("player 85, longer than before", File.ReadAllText(Path.Combine(made.InstallDirectory, "UnityPlayer.dll")));
+            Assert.Equal(Path.GetFullPath(baseExe), InstallIsolationService.RecordedBaseExe(made.InstallDirectory), ignoreCase: true);
         }
 
         // ---------------------------------------------------------------- the recorded build

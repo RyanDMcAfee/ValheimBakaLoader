@@ -699,27 +699,9 @@ namespace ValheimBakaLoader.Tools
                 return InstallRefreshResult.Nothing;
             }
 
-            // The base is the one the note names and no other. An install with no note was made
-            // before the note existed, and a guess at its base could be another Valheim server.
-            var baseExe = RecordedBaseExe(installDir);
-            if (baseExe == null)
-            {
-                Logger.Information(
-                    "Not refreshing {0}: it carries no note naming the install it was made from, so there is no base to follow.",
-                    installDir);
-                return InstallRefreshResult.Nothing;
-            }
-
-            if (!File.Exists(baseExe))
-            {
-                Logger.Information("Not refreshing {0}: the install it was made from is gone ({1}).", installDir, baseExe);
-                return InstallRefreshResult.Nothing;
-            }
-
-            string baseDir, instDir;
+            string instDir;
             try
             {
-                baseDir = Path.GetDirectoryName(Path.GetFullPath(baseExe))?.TrimEnd(Path.DirectorySeparatorChar);
                 instDir = Path.GetFullPath(installDir).TrimEnd(Path.DirectorySeparatorChar);
             }
             catch (Exception e)
@@ -728,11 +710,16 @@ namespace ValheimBakaLoader.Tools
                 return InstallRefreshResult.Nothing;
             }
 
-            if (string.IsNullOrWhiteSpace(baseDir) || string.Equals(baseDir, instDir, StringComparison.OrdinalIgnoreCase))
-            {
-                Logger.Information("Not refreshing {0}: its note names the install itself.", installDir);
-                return InstallRefreshResult.Nothing;
-            }
+            // One answer to "which base", used for the swaps below and for the exe and dll check
+            // after them, so a refused start never names a file measured against another install.
+            var baseExe = ResolveBaseExe(instDir, out var fromFolders);
+            if (baseExe == null) return InstallRefreshResult.Nothing;
+            var baseDir = Path.GetDirectoryName(baseExe).TrimEnd(Path.DirectorySeparatorChar);
+
+            // A copy made before the note existed gets one now, so the next read is cheap and the
+            // shared fallback root can tell whose it is. StampInstance is best effort and a note
+            // that could not be written changes nothing here.
+            if (fromFolders && RecordedBaseExe(instDir) == null) StampInstance(instDir, baseExe);
 
             var sameVolume = IsSameVolume(baseDir, instDir);
             var refreshed = new List<string>();
@@ -836,6 +823,179 @@ namespace ValheimBakaLoader.Tools
                 NotRefreshed = failed,
                 StillDifferent = stillDifferent,
             };
+        }
+
+        /// <summary>
+        /// The base server exe an isolated install follows, or null (with one line in the log
+        /// saying why) when there is none to follow.
+        /// <para>
+        /// The base is where the install's game folders point. That is not a guess: the server
+        /// reads its game data through those junctions, and the exe has to match the data it
+        /// loads. Both of the owner's copies were made before the note existed and carry none,
+        /// so the note cannot be the first answer. It is the answer only for an install with no
+        /// junction at all, and when it disagrees with the junctions the junctions win.
+        /// Junctions that point at two different installs, or at a folder with no server exe,
+        /// leave nothing to follow, and so does a base inside an instances root: a copy is
+        /// never a base, which is what keeps one copy from following another.
+        /// </para>
+        /// </summary>
+        private string ResolveBaseExe(string instDir, out bool fromFolders)
+        {
+            fromFolders = false;
+            var noted = RecordedBaseExe(instDir);
+
+            var exeName = PathCheck.ServerExeName;
+            try
+            {
+                var notedName = noted == null ? null : Path.GetFileName(noted);
+                if (!string.IsNullOrWhiteSpace(notedName)) exeName = notedName;
+            }
+            catch { /* a note with a bad path names no exe; the usual name stands */ }
+
+            var targets = new List<string>();
+            foreach (var dir in SafeDirectories(instDir))
+            {
+                var name = Path.GetFileName(dir);
+
+                // BepInEx is the install's own real folder, never a link to the base.
+                if (string.Equals(name, "BepInEx", StringComparison.OrdinalIgnoreCase)) continue;
+
+                try
+                {
+                    if (!new DirectoryInfo(dir).Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
+
+                    var target = JunctionTarget(dir);
+                    if (target == null)
+                    {
+                        Logger.Information("Not refreshing {0}: its folder {1} is a link whose target could not be read.",
+                            instDir, name);
+                        return null;
+                    }
+                    targets.Add(target);
+                }
+                catch (Exception e)
+                {
+                    Logger.Information("Not refreshing {0}: could not read where its folder {1} points: {2}",
+                        instDir, name, e.Message);
+                    return null;
+                }
+            }
+
+            string baseExe;
+            if (targets.Count == 0)
+            {
+                if (noted == null)
+                {
+                    Logger.Information(
+                        "Not refreshing {0}: none of its game folders is linked to an install and it carries no note naming the install it was made from, so there is no base to follow.",
+                        instDir);
+                    return null;
+                }
+
+                if (!File.Exists(noted))
+                {
+                    Logger.Information("Not refreshing {0}: the install it was made from is gone ({1}).", instDir, noted);
+                    return null;
+                }
+
+                try { baseExe = Path.GetFullPath(noted); }
+                catch (Exception e)
+                {
+                    Logger.Information("Not refreshing {0}: {1}", instDir, e.Message);
+                    return null;
+                }
+            }
+            else
+            {
+                var parents = targets
+                    .Select(t => Path.GetDirectoryName(t)?.TrimEnd(Path.DirectorySeparatorChar) ?? "")
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (parents.Count != 1 || parents[0].Length == 0)
+                {
+                    Logger.Information(
+                        "Not refreshing {0}: its game folders point at more than one install ({1}), so there is no one base to follow.",
+                        instDir, string.Join(", ", parents));
+                    return null;
+                }
+
+                var candidate = Path.Combine(parents[0], exeName);
+                if (!File.Exists(candidate))
+                {
+                    Logger.Information(
+                        "Not refreshing {0}: its game folders point at {1}, and there is no {2} there to follow.",
+                        instDir, parents[0], exeName);
+                    return null;
+                }
+
+                baseExe = candidate;
+                fromFolders = true;
+            }
+
+            var baseDir = Path.GetDirectoryName(baseExe)?.TrimEnd(Path.DirectorySeparatorChar) ?? "";
+            if (IsCopyOrUnderInstancesRoot(baseDir, instDir))
+            {
+                Logger.Information(
+                    "Not refreshing {0}: the install it would follow ({1}) is this copy or another server's copy, never a base.",
+                    instDir, baseDir);
+                return null;
+            }
+
+            if (fromFolders && noted != null)
+            {
+                string notedDir = null;
+                try { notedDir = Path.GetDirectoryName(Path.GetFullPath(noted))?.TrimEnd(Path.DirectorySeparatorChar); }
+                catch { /* a note with a bad path disagrees with any folder */ }
+
+                if (!string.Equals(notedDir, baseDir, StringComparison.OrdinalIgnoreCase))
+                {
+                    Logger.Warning(
+                        "The server's own copy of the install at {0} carries a note naming {1} as its base, but its game folders point at {2}. Following {2}, because that is the game data the server loads.",
+                        instDir, notedDir ?? noted, baseDir);
+                }
+            }
+
+            return baseExe;
+        }
+
+        /// <summary>
+        /// Where a junction (or a symbolic link) points, as a full path with no trailing
+        /// separator, or null when it is not a link. A target that is gone is still answered:
+        /// the link keeps the path, and the caller decides what a missing base means.
+        /// </summary>
+        internal static string JunctionTarget(string linkPath)
+        {
+            var target = new DirectoryInfo(linkPath).LinkTarget;
+            if (string.IsNullOrWhiteSpace(target)) return null;
+
+            // The reparse data stores an NT path; LinkTarget strips the prefix on the runtime
+            // this builds for, and this keeps a prefix that slipped through from reading as a
+            // different folder than the same path without it.
+            if ((target.StartsWith(@"\??\", StringComparison.Ordinal) || target.StartsWith(@"\\?\", StringComparison.Ordinal))
+                && target.Length > 6 && target[5] == ':')
+            {
+                target = target.Substring(4);
+            }
+
+            if (!Path.IsPathRooted(target))
+                target = Path.Combine(Path.GetDirectoryName(linkPath) ?? "", target);
+
+            return Path.GetFullPath(target).TrimEnd(Path.DirectorySeparatorChar);
+        }
+
+        /// <summary>
+        /// Whether a would be base folder is the copy itself, inside it, or inside any instances
+        /// root. Every one of those is a copy BakaLoader made, and a copy is never a base.
+        /// </summary>
+        private static bool IsCopyOrUnderInstancesRoot(string baseDir, string instDir)
+        {
+            if (string.IsNullOrWhiteSpace(baseDir)) return true;
+            if (string.Equals(baseDir, instDir, StringComparison.OrdinalIgnoreCase)) return true;
+            if (baseDir.StartsWith(instDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return true;
+
+            return baseDir
+                .Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }, StringSplitOptions.RemoveEmptyEntries)
+                .Any(segment => string.Equals(segment, InstancesRootName, StringComparison.OrdinalIgnoreCase));
         }
 
         /// <summary>
